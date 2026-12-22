@@ -29,7 +29,9 @@ fn details_show_dirs_tabs_and_setup() {
 #[test]
 fn failed_setup_shows_reason() {
     assert_eq!(
-        setup_label(&SetupStatus::Failed("codex: gaze did not answer in time".to_owned())),
+        setup_label(&SetupStatus::Failed(
+            "codex: gaze did not answer in time".to_owned()
+        )),
         "gaze setup failed: codex: gaze did not answer in time"
     );
 }

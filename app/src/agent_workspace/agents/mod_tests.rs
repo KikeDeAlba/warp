@@ -49,7 +49,13 @@ fn launcher_order_is_builtin_then_custom() {
 
     assert_eq!(
         ids(&launchers),
-        vec!["claude", "codex", "cursor", "antigravity", "custom:globex-bot"]
+        vec![
+            "claude",
+            "codex",
+            "cursor",
+            "antigravity",
+            "custom:globex-bot"
+        ]
     );
     assert!(launchers[0].supports_accounts);
     assert!(!launchers[2].supports_accounts);
@@ -75,10 +81,8 @@ fn hidden_builtins_are_not_launchers() {
 #[test]
 fn custom_agent_with_account_env_supports_accounts() {
     let mut agent = custom("globex-bot", "Globex Bot");
-    agent.account_env = BTreeMap::from([(
-        "GLOBEX_HOME".to_owned(),
-        "{account_dir}/globex".to_owned(),
-    )]);
+    agent.account_env =
+        BTreeMap::from([("GLOBEX_HOME".to_owned(), "{account_dir}/globex".to_owned())]);
     let detection = HashMap::from([(
         "globex-bot".to_owned(),
         Some(PathBuf::from("/Users/demo/bin/globex-bot")),
@@ -92,7 +96,10 @@ fn custom_agent_with_account_env_supports_accounts() {
 
 #[test]
 fn custom_agent_ids_are_unique_slugs() {
-    let existing = [custom("globex-bot", "Globex Bot"), custom("globex-bot-2", "x")];
+    let existing = [
+        custom("globex-bot", "Globex Bot"),
+        custom("globex-bot-2", "x"),
+    ];
     assert_eq!(custom_agent_id("Acme  Agent!", &[]), "acme-agent");
     assert_eq!(custom_agent_id("Globex Bot", &existing), "globex-bot-3");
     assert_eq!(custom_agent_id("***", &[]), "agent");
@@ -105,10 +112,7 @@ fn env_entries_parse_and_round_trip() {
         env,
         BTreeMap::from([
             ("EMPTY".to_owned(), String::new()),
-            (
-                "GLOBEX_HOME".to_owned(),
-                "{account_dir}/globex".to_owned()
-            ),
+            ("GLOBEX_HOME".to_owned(), "{account_dir}/globex".to_owned()),
             ("MODE".to_owned(), "fast".to_owned()),
         ])
     );
@@ -145,7 +149,10 @@ fn draft_builds_custom_agent() {
     assert_eq!(agent.detect, None);
     assert_eq!(agent.detect_executable(), Some("globex-bot"));
     assert!(agent.supports_accounts());
-    assert_eq!(CustomAgentDraft::from_agent(&agent).build(&[]).unwrap(), agent);
+    assert_eq!(
+        CustomAgentDraft::from_agent(&agent).build(&[]).unwrap(),
+        agent
+    );
 }
 
 #[test]

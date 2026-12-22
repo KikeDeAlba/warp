@@ -75,7 +75,9 @@ fn rename_moves_the_folder() {
     let (_dir, paths) = workspace();
     create_account(&paths, &account("acme")).unwrap();
     fs::write(
-        paths.account_dir(&account("acme")).join("claude/settings.json"),
+        paths
+            .account_dir(&account("acme"))
+            .join("claude/settings.json"),
         "{}",
     )
     .unwrap();

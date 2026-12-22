@@ -2,8 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use warpui::elements::{
-    ChildView, Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle, ParentElement,
-    Text,
+    ChildView, Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle, ParentElement, Text,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
@@ -15,9 +14,7 @@ use warpui::{
 };
 
 use super::AgentWorkspacePageEvent;
-use super::account_name_modal::{
-    AccountNameModal, AccountNameModalEvent, AccountNameModalMode,
-};
+use super::account_name_modal::{AccountNameModal, AccountNameModalEvent, AccountNameModalMode};
 use crate::agent_workspace;
 use crate::agent_workspace::accounts::fs::ImportKind;
 use crate::agent_workspace::accounts::{Account, AccountStore, SetupStatus};
@@ -138,10 +135,8 @@ impl AccountsPageView {
             });
         }
 
-        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
-            Box::new(AccountsListWidget),
-            Box::new(DefaultAccountWidget),
-        ];
+        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
+            vec![Box::new(AccountsListWidget), Box::new(DefaultAccountWidget)];
         let mut view = Self {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Accounts"))),
             modal: ModalViewState::new(modal),
@@ -199,7 +194,9 @@ impl AccountsPageView {
         let title = mode.title();
         self.modal.view.update(ctx, |modal, ctx| {
             modal.set_title(Some(title));
-            modal.body().update(ctx, |body, ctx| body.on_open(mode, ctx));
+            modal
+                .body()
+                .update(ctx, |body, ctx| body.on_open(mode, ctx));
         });
         ctx.notify();
     }
@@ -272,8 +269,7 @@ impl AccountsPageView {
         if !ctx.has_singleton_model::<AccountStore>() {
             return;
         }
-        let result =
-            AccountStore::handle(ctx).update(ctx, |store, ctx| store.trash(name, ctx));
+        let result = AccountStore::handle(ctx).update(ctx, |store, ctx| store.trash(name, ctx));
         match result {
             Ok(_) => self.toast(
                 format!("Account {name} moved to accounts/.trash"),
@@ -339,10 +335,9 @@ impl TypedActionView for AccountsPageView {
         match action {
             AccountsPageAction::OpenCreate => self.open_modal(AccountNameModalMode::Create, ctx),
             AccountsPageAction::OpenImport => self.open_modal(AccountNameModalMode::Import, ctx),
-            AccountsPageAction::OpenRename(name) => self.open_modal(
-                AccountNameModalMode::Rename { from: name.clone() },
-                ctx,
-            ),
+            AccountsPageAction::OpenRename(name) => {
+                self.open_modal(AccountNameModalMode::Rename { from: name.clone() }, ctx)
+            }
             AccountsPageAction::RequestDelete(name) => {
                 self.pending_delete = Some(name.clone());
                 ctx.notify();
@@ -586,7 +581,12 @@ impl SettingsWidget for AccountsListWidget {
         "agent workspace accounts account claude codex login add import rename delete trash gaze setup"
     }
 
-    fn render(&self, view: &AccountsPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &AccountsPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let theme = appearance.theme();
         let accounts = view.accounts(app);
         let store = app
@@ -626,9 +626,8 @@ impl SettingsWidget for AccountsListWidget {
             ))
             .finish();
 
-        let mut column = Flex::column().with_child(
-            Container::new(header).with_margin_bottom(8.).finish(),
-        );
+        let mut column =
+            Flex::column().with_child(Container::new(header).with_margin_bottom(8.).finish());
         if accounts.is_empty() {
             column.add_child(
                 Text::new(
@@ -664,7 +663,12 @@ impl SettingsWidget for DefaultAccountWidget {
         "agent workspace default account global login terminal tabs"
     }
 
-    fn render(&self, view: &AccountsPageView, appearance: &Appearance, _app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &AccountsPageView,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
         render_body_item::<AccountsPageAction>(
             "Default account".into(),
             None,
@@ -672,9 +676,7 @@ impl SettingsWidget for DefaultAccountWidget {
             ToggleState::Enabled,
             appearance,
             ChildView::new(&view.default_dropdown).finish(),
-            Some(
-                "Used by Terminal tabs and by agent tabs opened without an account.".to_owned(),
-            ),
+            Some("Used by Terminal tabs and by agent tabs opened without an account.".to_owned()),
         )
     }
 }

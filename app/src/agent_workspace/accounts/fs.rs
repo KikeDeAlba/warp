@@ -1,6 +1,5 @@
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use crate::agent_workspace::fs_util::ensure_private_dir;
 use crate::agent_workspace::gaze::setup::SetupAgent;
@@ -177,10 +176,7 @@ pub fn import_account(
         ImportKind::Agent(agent) => {
             let target = account_dir.join(agent.account_subdir());
             if target.exists() {
-                return Err(AccountFsError::AgentDirExists(
-                    name.clone(),
-                    agent.as_arg(),
-                ));
+                return Err(AccountFsError::AgentDirExists(name.clone(), agent.as_arg()));
             }
             ensure_private_dir(&account_dir)?;
             fs::rename(&source, &target)?;

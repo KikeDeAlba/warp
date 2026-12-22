@@ -154,7 +154,9 @@ impl CustomAgentModal {
         self.error = None;
         self.editing_id = None;
         for (_, editor) in &self.editors {
-            editor.update(ctx, |editor, ctx| editor.clear_buffer_and_reset_undo_stack(ctx));
+            editor.update(ctx, |editor, ctx| {
+                editor.clear_buffer_and_reset_undo_stack(ctx)
+            });
         }
     }
 
@@ -277,7 +279,10 @@ impl View for CustomAgentModal {
         };
         let mut submit = appearance
             .ui_builder()
-            .button(ButtonVariant::Accent, self.submit_button_mouse_state.clone())
+            .button(
+                ButtonVariant::Accent,
+                self.submit_button_mouse_state.clone(),
+            )
             .with_text_label("Save".to_owned())
             .with_style(button_style);
         if !enabled {

@@ -61,6 +61,8 @@ fn failures_name_each_agent() {
     ];
     assert_eq!(
         setup_status(&results),
-        SetupStatus::Failed("codex: gaze error unsupported_agent: codex is not supported".to_owned())
+        SetupStatus::Failed(
+            "codex: gaze error unsupported_agent: codex is not supported".to_owned()
+        )
     );
 }

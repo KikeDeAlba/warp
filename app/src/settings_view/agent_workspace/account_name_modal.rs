@@ -207,7 +207,10 @@ impl AccountNameModal {
     }
 }
 
-fn single_line_editor(placeholder: &str, ctx: &mut ViewContext<AccountNameModal>) -> ViewHandle<EditorView> {
+fn single_line_editor(
+    placeholder: &str,
+    ctx: &mut ViewContext<AccountNameModal>,
+) -> ViewHandle<EditorView> {
     let font_family = Appearance::as_ref(ctx).ui_font_family();
     let placeholder = placeholder.to_owned();
     ctx.add_typed_action_view(move |ctx| {
@@ -227,9 +230,13 @@ fn single_line_editor(placeholder: &str, ctx: &mut ViewContext<AccountNameModal>
 
 fn label(text: &str, appearance: &Appearance) -> Box<dyn Element> {
     Container::new(
-        Text::new(text.to_owned(), appearance.ui_font_family(), LABEL_FONT_SIZE)
-            .with_color(appearance.theme().active_ui_text_color().into())
-            .finish(),
+        Text::new(
+            text.to_owned(),
+            appearance.ui_font_family(),
+            LABEL_FONT_SIZE,
+        )
+        .with_color(appearance.theme().active_ui_text_color().into())
+        .finish(),
     )
     .with_margin_bottom(4.)
     .finish()
@@ -237,9 +244,13 @@ fn label(text: &str, appearance: &Appearance) -> Box<dyn Element> {
 
 fn note(text: &str, appearance: &Appearance) -> Box<dyn Element> {
     let theme = appearance.theme();
-    Text::new(text.to_owned(), appearance.ui_font_family(), LABEL_FONT_SIZE)
-        .with_color(theme.sub_text_color(theme.background()).into())
-        .finish()
+    Text::new(
+        text.to_owned(),
+        appearance.ui_font_family(),
+        LABEL_FONT_SIZE,
+    )
+    .with_color(theme.sub_text_color(theme.background()).into())
+    .finish()
 }
 
 impl Entity for AccountNameModal {
@@ -263,7 +274,10 @@ impl View for AccountNameModal {
         };
         let mut submit = appearance
             .ui_builder()
-            .button(ButtonVariant::Accent, self.submit_button_mouse_state.clone())
+            .button(
+                ButtonVariant::Accent,
+                self.submit_button_mouse_state.clone(),
+            )
             .with_text_label(self.mode.submit_label().to_owned())
             .with_style(button_style);
         if !enabled {
@@ -341,9 +355,13 @@ impl View for AccountNameModal {
         if let Some(warning) = self.mode.warning() {
             column.add_child(
                 Container::new(
-                    Text::new(warning.to_owned(), appearance.ui_font_family(), LABEL_FONT_SIZE)
-                        .with_color(appearance.theme().active_ui_text_color().into())
-                        .finish(),
+                    Text::new(
+                        warning.to_owned(),
+                        appearance.ui_font_family(),
+                        LABEL_FONT_SIZE,
+                    )
+                    .with_color(appearance.theme().active_ui_text_color().into())
+                    .finish(),
                 )
                 .with_margin_bottom(16.)
                 .finish(),

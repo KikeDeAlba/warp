@@ -112,10 +112,8 @@ impl AgentsPageView {
             });
         }
 
-        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
-            Box::new(BuiltinAgentsWidget),
-            Box::new(CustomAgentsWidget),
-        ];
+        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
+            vec![Box::new(BuiltinAgentsWidget), Box::new(CustomAgentsWidget)];
         Self {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Agents"))),
             modal: ModalViewState::new(modal),
@@ -139,7 +137,9 @@ impl AgentsPageView {
         let title = title(&draft).to_owned();
         self.modal.view.update(ctx, |modal, ctx| {
             modal.set_title(Some(title));
-            modal.body().update(ctx, |body, ctx| body.on_open(draft, ctx));
+            modal
+                .body()
+                .update(ctx, |body, ctx| body.on_open(draft, ctx));
         });
         ctx.notify();
     }
@@ -217,7 +217,10 @@ pub fn custom_agent_details(
 ) -> String {
     let detection = match found {
         Some(Some(path)) => path.display().to_string(),
-        Some(None) => format!("{} not found", agent.detect_executable().unwrap_or("command")),
+        Some(None) => format!(
+            "{} not found",
+            agent.detect_executable().unwrap_or("command")
+        ),
         None if detecting => "Detecting…".to_owned(),
         None => "Not detected yet".to_owned(),
     };
@@ -444,9 +447,7 @@ impl SettingsWidget for BuiltinAgentsWidget {
                 .check(visible)
                 .build()
                 .on_click(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(AgentsPageAction::SetBuiltinVisible(
-                        agent, !visible,
-                    ));
+                    ctx.dispatch_typed_action(AgentsPageAction::SetBuiltinVisible(agent, !visible));
                 })
                 .finish();
             let trailing = Flex::row()

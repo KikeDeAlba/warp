@@ -120,7 +120,9 @@ fn rename_and_trash_keep_the_default_account_consistent() {
             .unwrap();
         let default_after_rename = store.read(&app, |store, ctx| store.default_account(ctx));
         let trashed = store
-            .update(&mut app, |store, ctx| store.trash(&account("acme-old"), ctx))
+            .update(&mut app, |store, ctx| {
+                store.trash(&account("acme-old"), ctx)
+            })
             .unwrap();
         let default_after_trash = store.read(&app, |store, ctx| store.default_account(ctx));
 

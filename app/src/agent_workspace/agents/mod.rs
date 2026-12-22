@@ -204,7 +204,11 @@ pub fn build_launchers(
     custom_agents: &[CustomAgent],
 ) -> Vec<Launcher> {
     let builtins = BuiltinAgent::all()
-        .filter(|agent| !hidden_builtins.iter().any(|key| key == agent.settings_key()))
+        .filter(|agent| {
+            !hidden_builtins
+                .iter()
+                .any(|key| key == agent.settings_key())
+        })
         .filter_map(|agent| match detection.get(&agent) {
             Some(DetectionState::Found(path)) => Some(Launcher {
                 id: AgentId::Builtin(agent),

@@ -80,11 +80,7 @@ fn custom_detect_defaults_to_first_word() {
 fn absolute_detect_path_is_checked_directly() {
     let dir = tempfile::tempdir().unwrap();
     let tool = install(dir.path(), "acme-agent");
-    let agents = [custom(
-        "acme",
-        "acme-agent",
-        Some(tool.to_str().unwrap()),
-    )];
+    let agents = [custom("acme", "acme-agent", Some(tool.to_str().unwrap()))];
 
     let result = detect_all(&agents, Some(""));
 

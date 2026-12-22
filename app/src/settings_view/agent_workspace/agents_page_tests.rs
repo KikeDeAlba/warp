@@ -21,7 +21,10 @@ fn detection_labels() {
         )))),
         "/Users/demo/bin/claude"
     );
-    assert_eq!(detection_label(Some(&DetectionState::NotFound)), "Not found");
+    assert_eq!(
+        detection_label(Some(&DetectionState::NotFound)),
+        "Not found"
+    );
     assert_eq!(detection_label(None), "Detecting…");
 }
 
@@ -36,10 +39,9 @@ fn custom_agent_details_show_command_detection_and_accounts() {
         custom_agent_details(&agent, None, true),
         "globex-bot --tui · Detecting…"
     );
-    agent.account_env.insert(
-        "GLOBEX_HOME".to_owned(),
-        "{account_dir}/globex".to_owned(),
-    );
+    agent
+        .account_env
+        .insert("GLOBEX_HOME".to_owned(), "{account_dir}/globex".to_owned());
     assert_eq!(
         custom_agent_details(
             &agent,
