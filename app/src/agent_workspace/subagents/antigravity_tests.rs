@@ -52,9 +52,8 @@ fn antigravity_without_tools_gets_every_tool() {
 
 #[test]
 fn antigravity_rejects_agents_without_a_known_tool() {
-    let error =
-        subagent_for_antigravity("---\ndescription: d\ntools: Skill\n---\nbody", "skiller")
-            .unwrap_err();
+    let error = subagent_for_antigravity("---\ndescription: d\ntools: Skill\n---\nbody", "skiller")
+        .unwrap_err();
     assert!(error.contains("no tool that exists in Antigravity"));
 }
 

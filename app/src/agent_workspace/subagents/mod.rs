@@ -1,9 +1,10 @@
-use settings::Setting as _;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use settings::Setting as _;
+use sync::{SubagentResult, SubagentSyncInput, SubagentSyncReport, plugin_result};
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
 
 use super::accounts::{AccountStore, AccountStoreEvent};
@@ -11,7 +12,6 @@ use super::paths::WorkspacePaths;
 use super::rules::sync::TargetOutcome;
 use super::rules::targets::GlobalLocations;
 use super::settings::AgentWorkspaceSettings;
-use sync::{SubagentResult, SubagentSyncInput, SubagentSyncReport, plugin_result};
 
 pub mod antigravity;
 pub mod claude;
@@ -75,9 +75,12 @@ impl SubagentSync {
         }
         self.started = true;
         if ctx.has_singleton_model::<AccountStore>() {
-            ctx.subscribe_to_model(&AccountStore::handle(ctx), |me, _, event, ctx| match event {
-                AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
-            });
+            ctx.subscribe_to_model(
+                &AccountStore::handle(ctx),
+                |me, _, event, ctx| match event {
+                    AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
+                },
+            );
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(paths) = WorkspacePaths::from_app() {

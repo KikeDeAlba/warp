@@ -53,8 +53,10 @@ struct Destination {
     scope: DestinationScope,
     dir: PathBuf,
     extension: &'static str,
-    renderer: fn(&str, &str) -> String,
+    renderer: Renderer,
 }
+
+type Renderer = fn(&str, &str) -> String;
 
 impl Destination {
     fn path(&self, name: &str) -> PathBuf {
@@ -91,10 +93,25 @@ fn file_destinations(input: &SubagentSyncInput) -> Vec<Destination> {
         }
     }
     if let Some(global) = &input.global {
-        let globals: [(SubagentTarget, &PathBuf, &'static str, fn(&str, &str) -> String); 3] = [
-            (SubagentTarget::Claude, &global.claude_dir, "md", subagent_for_claude),
-            (SubagentTarget::Codex, &global.codex_dir, "toml", subagent_for_codex),
-            (SubagentTarget::OpenCode, &global.opencode_dir, "md", subagent_for_opencode),
+        let globals: [(SubagentTarget, &PathBuf, &'static str, Renderer); 3] = [
+            (
+                SubagentTarget::Claude,
+                &global.claude_dir,
+                "md",
+                subagent_for_claude,
+            ),
+            (
+                SubagentTarget::Codex,
+                &global.codex_dir,
+                "toml",
+                subagent_for_codex,
+            ),
+            (
+                SubagentTarget::OpenCode,
+                &global.opencode_dir,
+                "md",
+                subagent_for_opencode,
+            ),
         ];
         for (target, cli_dir, extension, renderer) in globals {
             if enabled(target) {
@@ -198,14 +215,14 @@ fn sync_antigravity(
     }
     let hash = build.hash();
     let needs_install = manifest.antigravity_hash.as_deref() != Some(hash.as_str());
-    if needs_install || !input.plugin_dir.exists() {
-        if let Err(err) = write_plugin(&input.plugin_dir, &build) {
-            results.push(plugin_result(
-                &input.plugin_dir,
-                TargetOutcome::Failed(format!("cannot write the plugin: {err}")),
-            ));
-            return None;
-        }
+    if (needs_install || !input.plugin_dir.exists())
+        && let Err(err) = write_plugin(&input.plugin_dir, &build)
+    {
+        results.push(plugin_result(
+            &input.plugin_dir,
+            TargetOutcome::Failed(format!("cannot write the plugin: {err}")),
+        ));
+        return None;
     }
     Some(AntigravityPlugin {
         dir: input.plugin_dir.clone(),

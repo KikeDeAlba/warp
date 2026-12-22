@@ -1,13 +1,13 @@
-use settings::Setting as _;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
+use settings::Setting as _;
+use targets::{AccountLocation, GlobalLocations, RulesDestination, rules_destinations};
 use warpui::{Entity, ModelContext, SingletonEntity};
 
 use super::accounts::{AccountStore, AccountStoreEvent};
 use super::paths::WorkspacePaths;
 use super::settings::{AgentWorkspaceSettings, RulesTarget};
-use targets::{AccountLocation, GlobalLocations, RulesDestination, rules_destinations};
 
 pub mod managed_block;
 pub mod render;
@@ -70,9 +70,12 @@ impl RulesSync {
         }
         self.started = true;
         if ctx.has_singleton_model::<AccountStore>() {
-            ctx.subscribe_to_model(&AccountStore::handle(ctx), |me, _, event, ctx| match event {
-                AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
-            });
+            ctx.subscribe_to_model(
+                &AccountStore::handle(ctx),
+                |me, _, event, ctx| match event {
+                    AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
+                },
+            );
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(paths) = WorkspacePaths::from_app() {

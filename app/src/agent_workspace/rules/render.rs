@@ -50,7 +50,9 @@ impl RenderAgent {
     }
 
     fn matches(self, target: &str) -> bool {
-        self.names().iter().any(|name| name.eq_ignore_ascii_case(target))
+        self.names()
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(target))
     }
 }
 
@@ -147,7 +149,10 @@ pub fn parse_frontmatter(text: &str) -> Frontmatter {
     let mut attributes = BTreeMap::new();
     for line in after_open[..end].split('\n') {
         if let Some(captures) = FRONTMATTER_LINE.captures(line) {
-            attributes.insert(captures[1].to_owned(), strip_quotes(&captures[2]).to_owned());
+            attributes.insert(
+                captures[1].to_owned(),
+                strip_quotes(&captures[2]).to_owned(),
+            );
         }
     }
     let rest = &after_open[end + "\n---".len()..];

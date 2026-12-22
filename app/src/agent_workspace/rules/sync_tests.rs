@@ -92,7 +92,7 @@ fn account_destinations_create_their_directories() {
         name: AccountName::new("acme").unwrap(),
         dir: dir.path().join("accounts").join("acme"),
     };
-    let destinations = rules_destinations(&[account.clone()], None, &all_targets());
+    let destinations = rules_destinations(std::slice::from_ref(&account), None, &all_targets());
     let results = sync_rules(SOURCE, &destinations);
     assert!(
         results

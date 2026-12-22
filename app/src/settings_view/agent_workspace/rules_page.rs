@@ -256,7 +256,11 @@ pub(super) fn secondary_text(text: String, appearance: &Appearance) -> Box<dyn E
         .finish()
 }
 
-pub(super) fn sync_status_label(syncing: bool, synced_at: Option<String>, failure: Option<&str>) -> String {
+pub(super) fn sync_status_label(
+    syncing: bool,
+    synced_at: Option<String>,
+    failure: Option<&str>,
+) -> String {
     if syncing {
         return "Syncing…".to_owned();
     }
@@ -287,7 +291,12 @@ impl SettingsWidget for RulesSourceWidget {
         "agent workspace rules source RULES.md edit open editor"
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, _app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
         let exists = RulesSync::source_path().is_some_and(|path| path.exists());
         render_body_item::<RulesPageAction>(
             "Rules source".into(),
@@ -319,12 +328,20 @@ impl SettingsWidget for RulesSyncWidget {
         "agent workspace rules sync now status"
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let (syncing, description) = if app.has_singleton_model::<RulesSync>() {
             let rules = RulesSync::as_ref(app);
             let description = match rules.status() {
                 RulesSyncStatus::SourceMissing => {
-                    format!("{} does not exist yet; create it to sync.", source_path_label())
+                    format!(
+                        "{} does not exist yet; create it to sync.",
+                        source_path_label()
+                    )
                 }
                 RulesSyncStatus::Synced { at } => {
                     sync_status_label(false, Some(at.format("%H:%M:%S").to_string()), None)
@@ -367,7 +384,12 @@ impl SettingsWidget for AutoSyncWidget {
         "agent workspace sync automatically auto rules subagents startup"
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         render_body_item::<RulesPageAction>(
             "Sync automatically".into(),
             None,
@@ -401,7 +423,12 @@ impl SettingsWidget for IncludeGlobalWidget {
         "agent workspace rules global files ~/.claude ~/.codex opencode gemini"
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         render_body_item::<RulesPageAction>(
             "Also write global files".into(),
             None,
@@ -460,7 +487,12 @@ impl SettingsWidget for RulesTargetWidget {
         }
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let enabled = AgentWorkspaceSettings::as_ref(app)
             .rules_targets
             .value()
@@ -491,7 +523,12 @@ impl SettingsWidget for RulesDestinationsWidget {
         "agent workspace rules destinations status last result backup"
     }
 
-    fn render(&self, _view: &RulesPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let mut column = Flex::column();
         let rows: Vec<(String, PathBuf, String)> = if app.has_singleton_model::<RulesSync>()
             && !RulesSync::as_ref(app).results().is_empty()

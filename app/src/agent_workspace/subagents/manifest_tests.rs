@@ -8,12 +8,21 @@ fn absent_file_is_written_and_recorded() {
     let path = dir.path().join("agents").join("reviewer.md");
     let mut manifest = Manifest::empty();
 
-    assert_eq!(manifest.write_owned(&path, "v1").unwrap(), OwnedWrite::Written);
+    assert_eq!(
+        manifest.write_owned(&path, "v1").unwrap(),
+        OwnedWrite::Written
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "v1");
     assert_eq!(manifest.files.get(&path), Some(&content_hash(b"v1")));
 
-    assert_eq!(manifest.write_owned(&path, "v1").unwrap(), OwnedWrite::Unchanged);
-    assert_eq!(manifest.write_owned(&path, "v2").unwrap(), OwnedWrite::Written);
+    assert_eq!(
+        manifest.write_owned(&path, "v1").unwrap(),
+        OwnedWrite::Unchanged
+    );
+    assert_eq!(
+        manifest.write_owned(&path, "v2").unwrap(),
+        OwnedWrite::Written
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "v2");
 }
 
@@ -24,7 +33,10 @@ fn unmanaged_file_is_not_overwritten() {
     fs::write(&path, "the user's own agent").unwrap();
     let mut manifest = Manifest::empty();
 
-    assert_eq!(manifest.write_owned(&path, "warp").unwrap(), OwnedWrite::Unmanaged);
+    assert_eq!(
+        manifest.write_owned(&path, "warp").unwrap(),
+        OwnedWrite::Unmanaged
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "the user's own agent");
     assert!(manifest.files.is_empty());
 }
@@ -35,7 +47,10 @@ fn identical_unmanaged_file_is_adopted() {
     let path = dir.path().join("reviewer.md");
     fs::write(&path, "same").unwrap();
     let mut manifest = Manifest::empty();
-    assert_eq!(manifest.write_owned(&path, "same").unwrap(), OwnedWrite::Unchanged);
+    assert_eq!(
+        manifest.write_owned(&path, "same").unwrap(),
+        OwnedWrite::Unchanged
+    );
     assert!(manifest.files.contains_key(&path));
 }
 
@@ -78,9 +93,10 @@ fn manifest_round_trips_and_tolerates_garbage() {
     assert_eq!(Manifest::load(&path), Manifest::empty());
 
     let mut manifest = Manifest::empty();
-    manifest
-        .files
-        .insert(PathBuf::from("/Users/demo/.claude/agents/reviewer.md"), "abc".to_owned());
+    manifest.files.insert(
+        PathBuf::from("/Users/demo/.claude/agents/reviewer.md"),
+        "abc".to_owned(),
+    );
     manifest.antigravity_hash = Some("def".to_owned());
     manifest.save(&path).unwrap();
     assert_eq!(Manifest::load(&path), manifest);

@@ -1,12 +1,18 @@
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use crate::agent_workspace::ids::is_valid_name;
 use crate::agent_workspace::rules::render::{RenderAgent, parse_frontmatter, render_for_agent};
 
 /// Frontmatter keys a subagent source may use.
-pub const KNOWN_FIELDS: &[&str] = &["name", "description", "tools", "model", "effort", "maxTurns"];
+pub const KNOWN_FIELDS: &[&str] = &[
+    "name",
+    "description",
+    "tools",
+    "model",
+    "effort",
+    "maxTurns",
+];
 pub const KNOWN_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 pub const MAX_TURNS_LIMIT: u32 = 500;
 
@@ -123,7 +129,11 @@ pub fn load_sources(dir: &Path) -> io::Result<Vec<SubagentSource>> {
         if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
             continue;
         }
-        let Some(name) = path.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned) else {
+        let Some(name) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+        else {
             continue;
         };
         let source = match fs::read_to_string(&path) {

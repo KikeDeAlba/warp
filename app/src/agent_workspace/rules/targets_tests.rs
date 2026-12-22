@@ -55,9 +55,5 @@ fn disabled_targets_are_filtered() {
     let global = GlobalLocations::from_home(&PathBuf::from("/Users/demo"));
     let destinations = rules_destinations(&[acme()], Some(&global), &[RulesTarget::Codex]);
     assert_eq!(destinations.len(), 2);
-    assert!(
-        destinations
-            .iter()
-            .all(|d| d.target == RulesTarget::Codex)
-    );
+    assert!(destinations.iter().all(|d| d.target == RulesTarget::Codex));
 }

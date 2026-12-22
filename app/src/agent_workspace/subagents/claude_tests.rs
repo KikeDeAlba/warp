@@ -51,7 +51,8 @@ fn yaml_scalars_are_quoted_safely() {
 
 #[test]
 fn claude_output_parses_back() {
-    let source = "---\nname: colon\ndescription: Reviews SQL: locks, indexes\ntools: Read\n---\nBody\n";
+    let source =
+        "---\nname: colon\ndescription: Reviews SQL: locks, indexes\ntools: Read\n---\nBody\n";
     let output = subagent_for_claude(source, "colon");
     assert!(output.starts_with(
         "---\nname: colon\ndescription: 'Reviews SQL: locks, indexes'\ntools: Read\n---\nBody"

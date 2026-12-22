@@ -22,7 +22,11 @@ fn parse_subagent_reads_every_field() {
     );
     assert_eq!(
         agent.tools,
-        Some(vec!["Read".to_owned(), "Grep".to_owned(), "Glob".to_owned()])
+        Some(vec![
+            "Read".to_owned(),
+            "Grep".to_owned(),
+            "Glob".to_owned()
+        ])
     );
     assert_eq!(agent.model.as_deref(), Some("sonnet"));
     assert_eq!(agent.effort.as_deref(), Some("high"));
@@ -32,7 +36,11 @@ fn parse_subagent_reads_every_field() {
 
 #[test]
 fn parse_subagent_defaults() {
-    let agent = parse_subagent("---\ndescription: d\nmaxTurns: 0\n---\nbody", RenderAgent::Codex, "demo");
+    let agent = parse_subagent(
+        "---\ndescription: d\nmaxTurns: 0\n---\nbody",
+        RenderAgent::Codex,
+        "demo",
+    );
     assert_eq!(agent.name, "demo");
     assert_eq!(agent.tools, None);
     assert_eq!(agent.max_turns, None);
@@ -43,7 +51,9 @@ fn parse_subagent_defaults() {
 fn per_agent_blocks_change_the_parsed_fields() {
     let source = "---\nname: demo\ndescription: d\n::: agent codex\neffort: max\n:::\n---\nbody";
     assert_eq!(
-        parse_subagent(source, RenderAgent::Codex, "demo").effort.as_deref(),
+        parse_subagent(source, RenderAgent::Codex, "demo")
+            .effort
+            .as_deref(),
         Some("max")
     );
     assert_eq!(
@@ -92,7 +102,11 @@ fn validation_checks_name_description_effort_turns_and_body() {
 #[test]
 fn load_sources_reads_markdown_files_sorted() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("zeta.md"), REVIEWER.replace("reviewer", "zeta")).unwrap();
+    fs::write(
+        dir.path().join("zeta.md"),
+        REVIEWER.replace("reviewer", "zeta"),
+    )
+    .unwrap();
     fs::write(dir.path().join("alpha.md"), "no frontmatter").unwrap();
     fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
 

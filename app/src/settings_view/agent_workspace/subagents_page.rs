@@ -82,7 +82,8 @@ impl SubagentsPageView {
         } else {
             0
         };
-        self.edit_buttons.resize_with(count, MouseStateHandle::default);
+        self.edit_buttons
+            .resize_with(count, MouseStateHandle::default);
     }
 
     fn new_subagent(&mut self, ctx: &mut ViewContext<Self>) {
@@ -128,8 +129,7 @@ impl TypedActionView for SubagentsPageView {
                     report_if_error!(settings.subagent_targets.set_value(targets, ctx));
                 });
                 if *AgentWorkspaceSettings::as_ref(ctx).auto_sync.value() {
-                    SubagentSync::handle(ctx)
-                        .update(ctx, |subagents, ctx| subagents.sync_now(ctx));
+                    SubagentSync::handle(ctx).update(ctx, |subagents, ctx| subagents.sync_now(ctx));
                 }
             }
         }
@@ -215,7 +215,12 @@ impl SettingsWidget for NewSubagentWidget {
         "agent workspace new subagent create add agents folder"
     }
 
-    fn render(&self, _view: &SubagentsPageView, appearance: &Appearance, _app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &SubagentsPageView,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
         let folder = SubagentSync::source_dir()
             .map(|dir| display_path(&dir))
             .unwrap_or_else(|| "agents".to_owned());
@@ -232,7 +237,9 @@ impl SettingsWidget for NewSubagentWidget {
                 appearance,
                 SubagentsPageAction::NewSubagent,
             ),
-            Some(format!("Creates a subagent from a template in {folder} and opens it.")),
+            Some(format!(
+                "Creates a subagent from a template in {folder} and opens it."
+            )),
         )
     }
 }
@@ -249,7 +256,12 @@ impl SettingsWidget for SubagentsSyncWidget {
         "agent workspace subagents sync now status agy plugin install"
     }
 
-    fn render(&self, _view: &SubagentsPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &SubagentsPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let (syncing, description) = if app.has_singleton_model::<SubagentSync>() {
             let subagents = SubagentSync::as_ref(app);
             let description = match subagents.status() {
@@ -321,7 +333,12 @@ impl SettingsWidget for SubagentTargetWidget {
         }
     }
 
-    fn render(&self, _view: &SubagentsPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &SubagentsPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let enabled = AgentWorkspaceSettings::as_ref(app)
             .subagent_targets
             .value()
@@ -352,7 +369,12 @@ impl SettingsWidget for SubagentListWidget {
         "agent workspace subagents list edit errors results"
     }
 
-    fn render(&self, view: &SubagentsPageView, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &SubagentsPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let mut column = Flex::column();
         if !app.has_singleton_model::<SubagentSync>() {
             return column.finish();
@@ -366,14 +388,9 @@ impl SettingsWidget for SubagentListWidget {
         }
         for (source, mouse_state) in subagents.sources().iter().zip(view.edit_buttons.iter()) {
             let description = if source.is_valid() {
-                result_summary(
-                    subagents
-                        .results()
-                        .iter()
-                        .filter(|result| {
-                        result.subagent == source.name && result.scope != PLUGIN_INSTALL_SCOPE
-                    }),
-                )
+                result_summary(subagents.results().iter().filter(|result| {
+                    result.subagent == source.name && result.scope != PLUGIN_INSTALL_SCOPE
+                }))
             } else {
                 format!("Not synced: {}", source.errors.join("; "))
             };

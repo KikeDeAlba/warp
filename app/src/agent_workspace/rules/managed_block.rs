@@ -19,8 +19,12 @@ pub const LEGACY_MARKERS: &[BlockMarkers] = &[BlockMarkers {
 pub enum ManagedBlockWarning {
     /// The begin marker had no end marker, so everything from it to the end of the file was
     /// replaced.
-    MissingEnd { marker: &'static str },
-    LegacyBlockRemoved { marker: &'static str },
+    MissingEnd {
+        marker: &'static str,
+    },
+    LegacyBlockRemoved {
+        marker: &'static str,
+    },
 }
 
 impl std::fmt::Display for ManagedBlockWarning {

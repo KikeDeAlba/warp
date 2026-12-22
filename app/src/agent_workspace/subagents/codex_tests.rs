@@ -58,9 +58,7 @@ fn codex_disables_shell_without_bash() {
 fn codex_body_with_triple_quotes_is_escaped() {
     let source = "---\ndescription: d\n---\nUse ''' carefully \"here\"\n";
     let toml = subagent_for_codex(source, "demo");
-    assert!(toml.contains(
-        "developer_instructions = \"Use ''' carefully \\\"here\\\"\\n\""
-    ));
+    assert!(toml.contains("developer_instructions = \"Use ''' carefully \\\"here\\\"\\n\""));
     let parsed: toml::Value = toml::from_str(&toml).unwrap();
     assert_eq!(
         parsed["developer_instructions"].as_str(),

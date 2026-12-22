@@ -6,7 +6,11 @@ fn toggled_adds_and_removes_in_declaration_order() {
     let without_codex = toggled(&all, RulesTarget::Codex);
     assert_eq!(
         without_codex,
-        vec![RulesTarget::Claude, RulesTarget::OpenCode, RulesTarget::Gemini]
+        vec![
+            RulesTarget::Claude,
+            RulesTarget::OpenCode,
+            RulesTarget::Gemini
+        ]
     );
     assert_eq!(
         toggled(&[RulesTarget::Gemini], RulesTarget::Claude),

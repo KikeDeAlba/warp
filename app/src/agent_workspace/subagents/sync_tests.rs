@@ -145,8 +145,18 @@ fn installed_plugin_is_not_reinstalled_until_it_changes() {
     let first = sync_subagents(&fixture.input).antigravity.unwrap();
     record_installed_plugin(&fixture.input.manifest_path, &first.hash).unwrap();
 
-    assert!(!sync_subagents(&fixture.input).antigravity.unwrap().needs_install);
+    assert!(
+        !sync_subagents(&fixture.input)
+            .antigravity
+            .unwrap()
+            .needs_install
+    );
 
     fs::write(&source, REVIEWER.replace("Review the diff.", "Review it.")).unwrap();
-    assert!(sync_subagents(&fixture.input).antigravity.unwrap().needs_install);
+    assert!(
+        sync_subagents(&fixture.input)
+            .antigravity
+            .unwrap()
+            .needs_install
+    );
 }

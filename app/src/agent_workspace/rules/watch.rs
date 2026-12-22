@@ -50,7 +50,10 @@ pub(crate) fn watch_dir<T: Entity>(
     let registration = watcher.update(ctx, |watcher, _| {
         watcher.register_path(
             dir,
-            WatchFilter::with_filter(Arc::new(|_: &Path| true), Arc::new(move |path: &Path| accept(path))),
+            WatchFilter::with_filter(
+                Arc::new(|_: &Path| true),
+                Arc::new(move |path: &Path| accept(path)),
+            ),
             RecursiveMode::NonRecursive,
         )
     });

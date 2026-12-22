@@ -1,7 +1,6 @@
 use std::collections::HashMap;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use serde::Serialize;
 
@@ -143,11 +142,7 @@ pub fn write_managed_block(path: &Path, rendered: &str) -> io::Result<(bool, Vec
         Err(err) => return Err(err),
     };
     let outcome = apply_managed_block(existing.as_deref(), rendered);
-    let warnings = outcome
-        .warnings
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let warnings = outcome.warnings.iter().map(ToString::to_string).collect();
     if !outcome.changed {
         return Ok((false, warnings));
     }

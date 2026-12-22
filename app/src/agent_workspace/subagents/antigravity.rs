@@ -1,9 +1,8 @@
 use std::ffi::OsStr;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use std::{fs, io};
 
 use command::r#async::Command;
 use futures::future::{self, Either};
@@ -159,7 +158,11 @@ pub fn resolve_agy(path_env: Option<&str>) -> Option<PathBuf> {
 }
 
 /// Runs `agy plugin install <dir>` with a timeout.
-pub async fn install_plugin(agy: PathBuf, dir: PathBuf, path_env: Option<String>) -> Result<(), String> {
+pub async fn install_plugin(
+    agy: PathBuf,
+    dir: PathBuf,
+    path_env: Option<String>,
+) -> Result<(), String> {
     let mut command = Command::new(&agy);
     command
         .arg("plugin")

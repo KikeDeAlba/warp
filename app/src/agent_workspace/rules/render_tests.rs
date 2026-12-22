@@ -83,7 +83,11 @@ fn mixed_negation_wins() {
 #[test]
 fn comma_and_space_separated_targets() {
     let source = "::: agent claude,codex  opencode\nx\n:::";
-    for agent in [RenderAgent::Claude, RenderAgent::Codex, RenderAgent::OpenCode] {
+    for agent in [
+        RenderAgent::Claude,
+        RenderAgent::Codex,
+        RenderAgent::OpenCode,
+    ] {
         assert_eq!(render_for_agent(source, agent), "x");
     }
     assert_eq!(render_for_agent(source, RenderAgent::Gemini), "");
