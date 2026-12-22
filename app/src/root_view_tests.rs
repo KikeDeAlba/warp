@@ -690,6 +690,7 @@ mod persistent_sessions {
                             shell_launch_data: None,
                             input_config: None,
                             llm_model_override: None,
+                            agent_workspace: None,
                             active_profile_id: None,
                             conversation_ids_to_restore: vec![],
                             active_conversation_id: None,
