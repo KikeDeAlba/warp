@@ -43,3 +43,13 @@ fn field_values_map_to_draft() {
         ]
     );
 }
+
+#[test]
+fn environment_hint_warns_against_secrets() {
+    assert!(
+        CustomAgentField::Env
+            .hint()
+            .unwrap()
+            .contains("don't put secrets here")
+    );
+}

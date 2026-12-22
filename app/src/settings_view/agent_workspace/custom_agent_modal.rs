@@ -56,9 +56,11 @@ impl CustomAgentField {
         }
     }
 
-    fn hint(self) -> Option<&'static str> {
+    pub(super) fn hint(self) -> Option<&'static str> {
         match self {
-            CustomAgentField::Env => Some("KEY=VALUE pairs separated by ';'."),
+            CustomAgentField::Env => Some(
+                "KEY=VALUE pairs separated by ';'. Stored in plain text in settings and session snapshots: don't put secrets here.",
+            ),
             CustomAgentField::AccountEnv => Some(
                 "KEY=VALUE pairs separated by ';'. {account_dir} is the selected account folder; with any entry the agent is offered once per account.",
             ),
