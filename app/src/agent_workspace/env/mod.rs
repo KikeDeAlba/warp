@@ -10,7 +10,7 @@ use super::paths::WorkspacePaths;
 use super::session::{AgentWorkspaceModel, PaneBinding};
 use super::settings::{AgentWorkspaceSettings, CustomAgent};
 
-pub const WARP_SESSION_ID_ENV: &str = "WARP_SESSION_ID";
+pub const GAZE_SESSION_ID_ENV: &str = "GAZE_SESSION_ID";
 pub const GAZE_BRAINS_FILE_ENV: &str = "GAZE_BRAINS_FILE";
 pub const ACCOUNT_DIR_PLACEHOLDER: &str = "{account_dir}";
 
@@ -47,7 +47,7 @@ pub fn build_session_env(
 ) -> SessionEnv {
     let mut env = SessionEnv::default();
     env.session_vars
-        .insert(WARP_SESSION_ID_ENV.to_owned(), session.to_string());
+        .insert(GAZE_SESSION_ID_ENV.to_owned(), session.to_string());
     env.session_vars.insert(
         GAZE_BRAINS_FILE_ENV.to_owned(),
         paths

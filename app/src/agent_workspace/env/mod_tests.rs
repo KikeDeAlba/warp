@@ -46,7 +46,7 @@ fn get<'a>(env: &'a HashMap<OsString, OsString>, key: &str) -> Option<&'a str> {
 #[test]
 fn every_pane_gets_session_id_and_brains_file() {
     let env = build(&PaneBinding::default());
-    assert_eq!(get(&env, WARP_SESSION_ID_ENV), Some(SESSION_HEX));
+    assert_eq!(get(&env, GAZE_SESSION_ID_ENV), Some(SESSION_HEX));
     assert_eq!(
         get(&env, GAZE_BRAINS_FILE_ENV).map(str::to_owned),
         Some(format!("{ROOT}/brain_sessions/{SESSION_HEX}.json"))
@@ -167,7 +167,7 @@ fn caller_env_wins_for_account_vars() {
 #[test]
 fn session_vars_always_overwrite() {
     let mut env = HashMap::from([
-        (OsString::from(WARP_SESSION_ID_ENV), OsString::from("stale")),
+        (OsString::from(GAZE_SESSION_ID_ENV), OsString::from("stale")),
         (
             OsString::from(GAZE_BRAINS_FILE_ENV),
             OsString::from("/tmp/x"),
@@ -175,7 +175,7 @@ fn session_vars_always_overwrite() {
     ]);
     build_session_env(session(), &PaneBinding::default(), &paths(), &[], |_| true)
         .merge_into(&mut env);
-    assert_eq!(get(&env, WARP_SESSION_ID_ENV), Some(SESSION_HEX));
+    assert_eq!(get(&env, GAZE_SESSION_ID_ENV), Some(SESSION_HEX));
     assert_ne!(get(&env, GAZE_BRAINS_FILE_ENV), Some("/tmp/x"));
 }
 
@@ -196,5 +196,18 @@ fn missing_account_dir_omits_account_vars() {
     .merge_into(&mut env);
     assert_eq!(get(&env, "CLAUDE_CONFIG_DIR"), None);
     assert_eq!(get(&env, "CODEX_HOME"), None);
-    assert!(get(&env, WARP_SESSION_ID_ENV).is_some());
+    assert!(get(&env, GAZE_SESSION_ID_ENV).is_some());
+}
+
+#[test]
+fn warp_session_id_is_left_to_warp() {
+    assert_eq!(GAZE_SESSION_ID_ENV, "GAZE_SESSION_ID");
+    let mut env = HashMap::from([(
+        OsString::from("WARP_SESSION_ID"),
+        OsString::from("warp-owned"),
+    )]);
+    build_session_env(session(), &PaneBinding::default(), &paths(), &[], |_| true)
+        .merge_into(&mut env);
+    assert_eq!(get(&env, "WARP_SESSION_ID"), Some("warp-owned"));
+    assert_eq!(get(&env, GAZE_SESSION_ID_ENV), Some(SESSION_HEX));
 }

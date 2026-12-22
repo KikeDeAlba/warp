@@ -16,7 +16,7 @@ Facts this design relies on (verified on `develop` at `89fe2daa7`; items still m
 - Persistence: `TerminalPaneSnapshot.llm_model_override` (`app/src/app_state.rs:206`) / `crates/persistence/src/schema.rs:410`, migrations in `crates/persistence/migrations/`.
 
 ## Decisions
-1. **Session = terminal pane.** `WARP_SESSION_ID` is the pane's `terminal_panes.uuid` in hyphenated lowercase. "Per tab" in the UI means the tab's focused pane; single-pane tabs (the normal agent case) behave exactly per tab. Rejected: a tab-level id (no stable persisted tab uuid exists, and two panes in one tab can run two agents).
+1. **Session = terminal pane.** `GAZE_SESSION_ID` is the pane's `terminal_panes.uuid` in hyphenated lowercase. "Per tab" in the UI means the tab's focused pane; single-pane tabs (the normal agent case) behave exactly per tab. Rejected: a tab-level id (no stable persisted tab uuid exists, and two panes in one tab can run two agents).
 2. **One hook in `create_session`** injects the env for every pane; intent (account, agent, brains) is pre-registered in a singleton model keyed by session id before `create_session` runs. Rejected: threading a new parameter through the 5 callers (conflicts with every parallel part).
 3. **New-tab launch goes through the template path** (`PaneTemplateType` gains an optional `workspace` field), reusing command queueing and fixing the template env hole. Rejected: a new `PanesLayout` variant (more surface) and reserved env keys as an intent envelope (leaks implementation into the user's shell).
 4. **Brains file semantics: the file is the only source of brains; missing file or `[]` = no brain (no memory). No Automatic mode, no global brain, no groups.** `GAZE_BRAINS_FILE` is always set.
@@ -257,7 +257,7 @@ Per AGENTS.md, toggles (`auto_sync`, `include_global`) get Command Palette enabl
    and call `add_tab_with_pane_layout(PanesLayout::Template(..), Arc::new(HashMap::new()), Some(title), ctx)`.
 4. Template path (S hunk) binds the spec under the new pane's `SessionId`, then `create_session` → `apply_session_env` adds the env. The shell starts with it; `set_pending_command_queue` runs the agent, which inherits the env.
 5. Account env per agent, built by `env::build_session_env` (pure):
-   - always `WARP_SESSION_ID`, `GAZE_BRAINS_FILE` (overwrite any caller value);
+   - always `GAZE_SESSION_ID`, `GAZE_BRAINS_FILE` (overwrite any caller value). `WARP_SESSION_ID` belongs to Warp (the shell bootstrap scripts overwrite it) and is never set or read by the agent workspace;
    - `agent = Builtin(b)` with `b.account_env() = Some((var, sub))` and an account → `var=<account_dir>/<sub>`;
    - `agent = Custom(c)` with an account → each `account_env` entry with `{account_dir}` substituted;
    - `agent = None` (Terminal, splits, restored panes without binding) with an account (explicit or default) → both `CLAUDE_CONFIG_DIR` and `CODEX_HOME`;
@@ -313,12 +313,12 @@ Error codes: `not_found`, `already_exists`, `invalid_name`, `not_empty`, `confli
    "source":{"agent":"claude","sessionId":"3f0c1e2a-5b6d-4e7f-8a9b-0c1d2e3f4a5b","cwd":"/Users/demo/dev/acme"},
    "suggestedBrains":["acme","globex"]}]}
 ```
-`kind` ∈ gaze note kinds (`fact`, `decision`, `rule`, `correction`, `convention`, …; Warp shows unknown kinds verbatim). `source.*` may be `null`; `suggestedBrains` may be empty. `sessionId` is the `WARP_SESSION_ID` that captured it.
+`kind` ∈ gaze note kinds (`fact`, `decision`, `rule`, `correction`, `convention`, …; Warp shows unknown kinds verbatim). `source.*` may be `null`; `suggestedBrains` may be empty. `sessionId` is the `GAZE_SESSION_ID` that captured it.
 `gaze pending assign <id> <brain> --json` → `data`: `{"id":"p_7k2m9x","brain":"acme","noteId":"n_demo0001"}`.
 `gaze pending discard <id> --json` → `data`: `{"id":"p_7k2m9x"}`.
 `gaze setup --agent claude|codex|opencode --config-dir <dir> --json` → `data`: `{"agent":"claude","configDir":"/Users/demo/.warp-oss/accounts/acme/claude","changed":["settings.json"],"alreadyConfigured":false}`. `unsupported_agent`.
 
-Expected gaze behavior for the session file (gaze side, stated so both sides agree): read `GAZE_BRAINS_FILE` on each hook and MCP call (no caching beyond mtime); the ONLY source of brains is `GAZE_BRAINS_FILE` (or `GAZE_BRAINS=a,b` outside Warp); no cwd/git/bita resolution, no global brain, no groups. Missing/unreadable file, `version != 1` or `[]` → no brains: search returns a 'no brain loaded in this session' message, hooks inject nothing (session-start may inject one line saying no brain is loaded), writes are rejected, harvest does not run. Present → exactly those brains for search and rule injection. Writes (`gaze_remember`, `gaze_rule_add`): 1 loaded → that brain; >1 → require explicit `brain` among the loaded ones, otherwise error telling the agent to ask the user; a `brain` not loaded → error. Harvest: 1 loaded → write there; >1 → pending with `suggestedBrains` = loaded list and `source.sessionId`. The UserPromptSubmit hook detects changes in the file (per `WARP_SESSION_ID`) and injects 'loaded X / unloaded Y' plus the newly loaded brains' rules. Unknown names are ignored with a warning on stderr.
+Expected gaze behavior for the session file (gaze side, stated so both sides agree): read `GAZE_BRAINS_FILE` on each hook and MCP call (no caching beyond mtime); the ONLY source of brains is `GAZE_BRAINS_FILE` (or `GAZE_BRAINS=a,b` outside Warp); no cwd/git/bita resolution, no global brain, no groups. Missing/unreadable file, `version != 1` or `[]` → no brains: search returns a 'no brain loaded in this session' message, hooks inject nothing (session-start may inject one line saying no brain is loaded), writes are rejected, harvest does not run. Present → exactly those brains for search and rule injection. Writes (`gaze_remember`, `gaze_rule_add`): 1 loaded → that brain; >1 → require explicit `brain` among the loaded ones, otherwise error telling the agent to ask the user; a `brain` not loaded → error. Harvest: 1 loaded → write there; >1 → pending with `suggestedBrains` = loaded list and `source.sessionId`. The UserPromptSubmit hook detects changes in the file (per `GAZE_SESSION_ID`) and injects 'loaded X / unloaded Y' plus the newly loaded brains' rules. Unknown names are ignored with a warning on stderr.
 
 Warp side (`gaze/runner.rs`, S):
 ```rust
@@ -391,15 +391,15 @@ Unit tests in sibling `*_tests.rs` files, wired with `#[cfg(test)] #[path = "…
 | new_tab (C) | `menu_lists_terminal_then_agents_then_custom`, `account_capable_agent_listed_per_account_default_first`, `launch_spec_builds_template_with_workspace_and_command`, `chooser_is_terminal_when_flag_off` |
 | brains (D) | `writer_applies_requests_in_order`, `toggle_appends_and_removes`, `unloading_last_brain_writes_empty_list`, `unload_all_writes_empty_list`, `gc_removes_unrestored_and_tmp_files`, `restore_prefers_valid_file_over_snapshot`, `rename_merge_rm_rewrite_bindings`, `snapshot_json_round_trip`; persistence round trip in `app/src/persistence/sqlite_tests.rs` as done for `llm_model_override` (there is no per-migration test) |
 
-Integration (GUI, `crates/integration`, optional in v1): open the chooser with `Chooser` default and a fake `claude` script on PATH that prints `CLAUDE_CONFIG_DIR` and `WARP_SESSION_ID`; assert the block output.
+Integration (GUI, `crates/integration`, optional in v1): open the chooser with `Chooser` default and a fake `claude` script on PATH that prints `CLAUDE_CONFIG_DIR` and `GAZE_SESSION_ID`; assert the block output.
 
 Validation order per AGENTS.md: targeted `cargo nextest run -p warp <module filter>`, then `cargo clippy -p warp --all-targets --tests -- -D warnings` (package of `app/` is `warp`), then `./script/format`.
 
 ### Manual verification
-1. With AI off, Settings > Features > Default mode = "Ask (chooser)"; Cmd+T opens the menu on Terminal; Enter opens a terminal; `echo $WARP_SESSION_ID $GAZE_BRAINS_FILE` prints both. (Behavior 10, 11)
+1. With AI off, Settings > Features > Default mode = "Ask (chooser)"; Cmd+T opens the menu on Terminal; Enter opens a terminal; `echo $GAZE_SESSION_ID $GAZE_BRAINS_FILE` prints both. (Behavior 10, 11)
 2. Add accounts `acme` and `globex`; the menu shows "Claude Code — acme" and "— globex"; open one; `echo $CLAUDE_CONFIG_DIR` in a split of that pane shows the default account (splits do not inherit). (2, 8, 11)
 3. Load `acme` from the tab menu; `cat $GAZE_BRAINS_FILE` shows `["acme"]`; load `globex`, unload `acme`, choose "Unload all" (file shows `[]`, agent says no brain is loaded). (14–16)
-4. Quit and relaunch (with and without persistent sessions): same `WARP_SESSION_ID`, same brains. Close the pane: the file is deleted. (12)
+4. Quit and relaunch (with and without persistent sessions): same `GAZE_SESSION_ID`, same brains. Close the pane: the file is deleted. (12)
 5. Rename `globex` to `globex2` on the Brains page: open tabs' files update. (17)
 6. Remove gaze from PATH and relaunch: Brains page shows "gaze not found"; tabs still get env vars. (19)
 7. Edit `RULES.md` with a `::: agent codex` block: after auto sync, only `AGENTS.md` files contain it; text outside the managed block in `~/.claude/CLAUDE.md` is unchanged; a `.backup` exists; an old kit block is gone. (21–23)

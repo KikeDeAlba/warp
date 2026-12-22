@@ -40,7 +40,7 @@ Users who run several agent CLIs with several accounts (for example a personal a
 10. Settings > Features > "Default mode for new sessions" gains "Ask (chooser)". With it, the new-tab shortcut opens the menu with the first item selected; Enter opens a Terminal. This dropdown is usable with AI disabled (agent and cloud-agent modes stay hidden when AI is off).
 
 ### Per-tab environment
-11. Every terminal pane (Terminal or agent) starts with `WARP_SESSION_ID=<uuid>` and `GAZE_BRAINS_FILE=~/.warp-oss/brain_sessions/<uuid>.json`. With an account: claude gets `CLAUDE_CONFIG_DIR=<account>/claude`, codex `CODEX_HOME=<account>/codex`, custom agents their declared mapping. Terminal tabs with a default account get both claude and codex variables so that typing `claude` uses that account.
+11. Every terminal pane (Terminal or agent) starts with `GAZE_SESSION_ID=<uuid>` and `GAZE_BRAINS_FILE=~/.warp-oss/brain_sessions/<uuid>.json`. With an account: claude gets `CLAUDE_CONFIG_DIR=<account>/claude`, codex `CODEX_HOME=<account>/codex`, custom agents their declared mapping. Terminal tabs with a default account get both claude and codex variables so that typing `claude` uses that account.
 12. The session id survives quitting and restoring Warp for the same pane, including with persistent sessions.
 13. The tab context menu shows "Account: acme" (or "Account: global") as information.
 
