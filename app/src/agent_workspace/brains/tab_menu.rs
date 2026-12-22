@@ -61,6 +61,15 @@ pub fn indicator_label(brains: &[BrainName]) -> Option<String> {
     }
 }
 
+/// Indicator of the brains loaded in a tab's focused pane, or `None` when it has no memory.
+pub fn tab_indicator(session: Option<SessionId>, ctx: &AppContext) -> Option<String> {
+    if !crate::agent_workspace::is_enabled() || !ctx.has_singleton_model::<AgentWorkspaceModel>() {
+        return None;
+    }
+    let binding = AgentWorkspaceModel::as_ref(ctx).binding(session?)?;
+    indicator_label(&binding.brains)
+}
+
 fn brains_action(action: BrainsTabAction) -> WorkspaceAction {
     WorkspaceAction::AgentWorkspace(AgentWorkspaceAction::Brains(action))
 }

@@ -21,7 +21,9 @@ pub mod tab_menu;
 
 pub use lifecycle::BrainChange;
 use session_file::SessionFileWriter;
-pub use tab_menu::{BrainsTabAction, handle_tab_action, indicator_label, tab_menu_items};
+pub use tab_menu::{
+    BrainsTabAction, handle_tab_action, indicator_label, tab_indicator, tab_menu_items,
+};
 
 /// How long a cached `brain ls` result is considered fresh.
 pub const BRAIN_LIST_MAX_AGE: Duration = Duration::from_secs(30);
