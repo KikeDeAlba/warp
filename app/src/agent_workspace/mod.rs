@@ -2,7 +2,7 @@
 //! and subagents synced to every agent CLI. See `specs/agent-workspace/`.
 
 use warp_core::features::FeatureFlag;
-use warpui::AppContext;
+use warpui::{AppContext, SingletonEntity as _};
 
 pub mod accounts;
 pub mod agents;
@@ -23,7 +23,9 @@ pub fn is_enabled() -> bool {
     FeatureFlag::AgentWorkspace.is_enabled()
 }
 
-/// Registers the agent workspace singleton models. They stay inert while the feature is off.
+/// Registers the agent workspace singleton models and, when the feature is on, loads accounts,
+/// detects agents, starts the rules and subagents sync and the brains session writer. Call after
+/// `LocalShellState` is registered so detection and gaze use the interactive shell PATH.
 pub fn init(ctx: &mut AppContext) {
     ctx.add_singleton_model(|_| session::AgentWorkspaceModel::new());
     ctx.add_singleton_model(|_| gaze::GazeClient::new());
@@ -32,4 +34,13 @@ pub fn init(ctx: &mut AppContext) {
     ctx.add_singleton_model(|_| rules::RulesSync::new());
     ctx.add_singleton_model(|_| subagents::SubagentSync::new());
     ctx.add_singleton_model(|_| brains::BrainsModel::new());
+    new_tab::brains_modal::init(ctx);
+    if !is_enabled() {
+        return;
+    }
+    accounts::AccountStore::handle(ctx).update(ctx, |store, ctx| store.ensure_loaded(ctx));
+    agents::AgentRegistry::handle(ctx).update(ctx, |registry, ctx| registry.ensure_detected(ctx));
+    rules::RulesSync::handle(ctx).update(ctx, |sync, ctx| sync.start(ctx));
+    subagents::SubagentSync::handle(ctx).update(ctx, |sync, ctx| sync.start(ctx));
+    brains::lifecycle::start(ctx);
 }

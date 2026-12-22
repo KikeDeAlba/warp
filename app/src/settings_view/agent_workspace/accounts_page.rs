@@ -439,16 +439,18 @@ fn action_button(
     .finish()
 }
 
+/// Launch spec of the "Log in" button: the agent in a new tab with the account's config dir.
+pub fn login_spec(agent: BuiltinAgent, account: &AccountName) -> LaunchSpec {
+    LaunchSpec::new(AgentId::Builtin(agent), Some(account.clone()))
+}
+
 fn login_button(
     agent: BuiltinAgent,
     account: &AccountName,
     mouse_state: &MouseStateHandle,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
-    let spec = LaunchSpec {
-        agent: AgentId::Builtin(agent),
-        account: Some(account.clone()),
-    };
+    let spec = login_spec(agent, account);
     Container::new(
         appearance
             .ui_builder()

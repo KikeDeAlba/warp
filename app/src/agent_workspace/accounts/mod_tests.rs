@@ -14,7 +14,6 @@ fn account(name: &str) -> AccountName {
 
 fn setup(app: &mut App, paths: &WorkspacePaths) -> ModelHandle<AccountStore> {
     initialize_settings_for_tests(app);
-    app.update(AgentWorkspaceSettings::register);
     app.add_singleton_model(|_| AgentWorkspaceModel::new());
     let paths = paths.clone();
     app.add_singleton_model(move |_| AccountStore::with_paths(Some(paths)))

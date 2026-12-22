@@ -1105,6 +1105,8 @@ pub struct Workspace {
     model_event_sender: Option<mpsc::SyncSender<ModelEvent>>,
     launch_config_save_modal: ModalViewState<LaunchConfigSaveModal>,
     tab_config_params_modal: ModalViewState<Modal<TabConfigParamsModal>>,
+    agent_workspace_brains_modal:
+        ModalViewState<Modal<agent_workspace::new_tab::brains_modal::BrainsLaunchModal>>,
     session_config_modal: ModalViewState<Modal<SessionConfigModal>>,
     pending_session_config_replacement: Option<PendingSessionConfigReplacement>,
     /// When set, the guided onboarding tutorial will start after the session
@@ -2152,6 +2154,61 @@ impl Workspace {
         ModalViewState::new(modal)
     }
 
+    fn build_agent_workspace_brains_modal(
+        ctx: &mut ViewContext<Self>,
+    ) -> ModalViewState<Modal<agent_workspace::new_tab::brains_modal::BrainsLaunchModal>> {
+        use agent_workspace::new_tab::brains_modal::{BrainsLaunchEvent, BrainsLaunchModal};
+
+        let body = ctx.add_typed_action_view(BrainsLaunchModal::new);
+        ctx.subscribe_to_view(&body, |me, _, event, ctx| {
+            me.close_agent_workspace_brains_modal(ctx);
+            if let BrainsLaunchEvent::Launch(spec) = event {
+                agent_workspace::new_tab::handle(me, spec, ctx);
+            }
+        });
+        let modal = ctx.add_typed_action_view(|ctx| {
+            Modal::new(None, body, ctx)
+                .with_modal_style(UiComponentStyles {
+                    width: Some(420.),
+                    ..Default::default()
+                })
+                .with_dismiss_on_click()
+        });
+        ctx.subscribe_to_view(&modal, |me, _, event, ctx| match event {
+            ModalEvent::Close => me.close_agent_workspace_brains_modal(ctx),
+        });
+        ModalViewState::new(modal)
+    }
+
+    /// Opens the brains picker of the agent workspace before launching `spec`.
+    pub fn open_agent_workspace_brains_modal(
+        &mut self,
+        spec: agent_workspace::new_tab::LaunchSpec,
+        known: &[agent_workspace::gaze::types::Brain],
+        defaults: &[agent_workspace::ids::BrainName],
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.agent_workspace_brains_modal
+            .view
+            .update(ctx, |modal, ctx| {
+                modal
+                    .body()
+                    .update(ctx, |body, ctx| body.open(spec, known, defaults, ctx));
+            });
+        self.agent_workspace_brains_modal.open();
+        ctx.focus(&self.agent_workspace_brains_modal.view);
+        ctx.notify();
+    }
+
+    fn close_agent_workspace_brains_modal(&mut self, ctx: &mut ViewContext<Self>) {
+        if !self.agent_workspace_brains_modal.is_open() {
+            return;
+        }
+        self.agent_workspace_brains_modal.close();
+        self.focus_active_tab(ctx);
+        ctx.notify();
+    }
+
     fn build_session_config_modal(
         ctx: &mut ViewContext<Self>,
     ) -> ModalViewState<Modal<SessionConfigModal>> {
@@ -3095,6 +3152,7 @@ impl Workspace {
         let launch_config_save_modal = Self::build_launch_config_save_modal(ctx);
 
         let tab_config_params_modal = Self::build_tab_config_params_modal(ctx);
+        let agent_workspace_brains_modal = Self::build_agent_workspace_brains_modal(ctx);
         let new_worktree_modal = Self::build_new_worktree_modal(ctx);
 
         let session_config_modal = Self::build_session_config_modal(ctx);
@@ -3492,6 +3550,7 @@ impl Workspace {
             model_event_sender,
             launch_config_save_modal,
             tab_config_params_modal,
+            agent_workspace_brains_modal,
             session_config_modal,
             pending_session_config_replacement: None,
             pending_onboarding_intention: None,
@@ -8143,6 +8202,7 @@ impl Workspace {
             ctx.notify();
             return;
         }
+        agent_workspace::brains::on_tab_menu_opened(ctx);
 
         let can_move_left = self.can_move_tab(tab_index, TabMovement::Left);
         let can_move_right = self.can_move_tab(tab_index, TabMovement::Right);
@@ -8208,6 +8268,7 @@ impl Workspace {
             ctx.notify();
             return;
         }
+        agent_workspace::brains::on_tab_menu_opened(ctx);
 
         let Some(tab) = self.tabs.get(tab_index) else {
             log::warn!("Tried to open pane context menu for a missing tab");
@@ -26874,6 +26935,20 @@ impl View for Workspace {
         if *CodeSettings::as_ref(app).show_hidden_files {
             context.set.insert(flags::SHOW_HIDDEN_FILES);
         }
+        if agent_workspace::is_enabled()
+            && app.has_singleton_model::<agent_workspace::settings::AgentWorkspaceSettings>()
+        {
+            use crate::settings_view::agent_workspace::rules_page;
+            let workspace_settings = agent_workspace::settings::AgentWorkspaceSettings::as_ref(app);
+            if *workspace_settings.auto_sync {
+                context.set.insert(rules_page::AUTO_SYNC_CONTEXT_FLAG);
+            }
+            if *workspace_settings.rules_include_global {
+                context
+                    .set
+                    .insert(rules_page::RULES_INCLUDE_GLOBAL_CONTEXT_FLAG);
+            }
+        }
 
         if self.team_uid(app).is_some() {
             context.set.insert("WarpDrive_BelongsToTeam");
@@ -27656,6 +27731,10 @@ impl View for Workspace {
 
         if self.tab_config_params_modal.is_open() {
             stack.add_child(self.tab_config_params_modal.render());
+        }
+
+        if self.agent_workspace_brains_modal.is_open() {
+            stack.add_child(self.agent_workspace_brains_modal.render());
         }
 
         if self.session_config_modal.is_open() {

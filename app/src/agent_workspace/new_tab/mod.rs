@@ -6,7 +6,9 @@ use warpui::{AppContext, SingletonEntity as _, ViewContext};
 
 use super::accounts::AccountStore;
 use super::agents::{AgentRegistry, Launcher};
+use super::brains::BrainsModel;
 use super::ids::{AccountName, AgentId, BrainName};
+use super::session::default_binding;
 use super::settings::{AgentWorkspaceSettings, CustomAgent, parse_default_account};
 use super::workspace_actions::AgentWorkspaceAction;
 use crate::menu::{MenuItem, MenuItemFields};
@@ -15,6 +17,7 @@ use crate::terminal::session_settings::NewSessionSource;
 use crate::ui_components::icons::Icon;
 use crate::workspace::{Workspace, WorkspaceAction};
 
+pub mod brains_modal;
 pub mod launch;
 
 const GLOBAL_ACCOUNT_LABEL: &str = "global";
@@ -128,7 +131,7 @@ pub fn menu_items(ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
         .map(|entry| {
             MenuItemFields::new(entry.label)
                 .with_on_select_action(WorkspaceAction::AgentWorkspace(
-                    AgentWorkspaceAction::NewTab(entry.spec),
+                    AgentWorkspaceAction::ChooseBrainsAndLaunch(entry.spec),
                 ))
                 .with_icon(entry.icon)
                 .into_item()
@@ -138,6 +141,26 @@ pub fn menu_items(ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
 
 pub fn open_chooser(workspace: &mut Workspace, ctx: &mut ViewContext<Workspace>) {
     workspace.toggle_tab_configs_menu(ctx);
+}
+
+/// Asks which brains the tab starts with when gaze knows brains or defaults are set; otherwise
+/// launches right away with no memory.
+pub fn choose_brains_and_launch(
+    workspace: &mut Workspace,
+    spec: &LaunchSpec,
+    ctx: &mut ViewContext<Workspace>,
+) {
+    let known = if ctx.has_singleton_model::<BrainsModel>() {
+        BrainsModel::as_ref(ctx).brains().to_vec()
+    } else {
+        Vec::new()
+    };
+    let defaults = default_binding(ctx).brains;
+    if spec.brains.is_some() || (known.is_empty() && defaults.is_empty()) {
+        handle(workspace, spec, ctx);
+        return;
+    }
+    workspace.open_agent_workspace_brains_modal(spec.clone(), &known, &defaults, ctx);
 }
 
 pub fn handle(workspace: &mut Workspace, spec: &LaunchSpec, ctx: &mut ViewContext<Workspace>) {

@@ -55,33 +55,12 @@ pub fn detect_in_user_shell(
     custom_agents: Vec<CustomAgent>,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, DetectionResult> {
-    let path_future = interactive_path(ctx);
+    let path_future = crate::agent_workspace::gaze::interactive_path(ctx);
     async move {
         let path_env = path_future.await;
         detect_all(&custom_agents, path_env.as_deref())
     }
     .boxed()
-}
-
-#[cfg(feature = "local_tty")]
-fn interactive_path(ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
-    use warpui::SingletonEntity as _;
-
-    use crate::terminal::local_shell::LocalShellState;
-
-    if !ctx.has_singleton_model::<LocalShellState>() {
-        return futures::future::ready(None).boxed();
-    }
-    LocalShellState::handle(ctx)
-        .update(ctx, |shell_state, ctx| {
-            shell_state.get_interactive_path_env_var(ctx)
-        })
-        .boxed()
-}
-
-#[cfg(not(feature = "local_tty"))]
-fn interactive_path(_ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
-    futures::future::ready(None).boxed()
 }
 
 #[cfg(test)]

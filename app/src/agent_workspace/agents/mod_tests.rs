@@ -170,7 +170,6 @@ fn draft_requires_name_and_command() {
 
 fn setup(app: &mut App) -> ModelHandle<AgentRegistry> {
     initialize_settings_for_tests(app);
-    app.update(AgentWorkspaceSettings::register);
     app.add_singleton_model(|_| AgentRegistry::new())
 }
 

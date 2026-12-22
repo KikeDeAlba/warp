@@ -48,3 +48,30 @@ fn import_message_names_the_target() {
         "Folder imported as the claude folder of account globex"
     );
 }
+
+#[test]
+fn login_spec_opens_the_agent_with_the_account_and_default_brains() {
+    use crate::agent_workspace::new_tab::launch::pane_template;
+    use crate::launch_configs::launch_config::PaneTemplateType;
+
+    let account = AccountName::new("acme").unwrap();
+    for agent in [BuiltinAgent::Claude, BuiltinAgent::Codex] {
+        let spec = login_spec(agent, &account);
+        assert_eq!(spec.agent, AgentId::Builtin(agent));
+        assert_eq!(spec.account.as_ref(), Some(&account));
+        assert_eq!(spec.brains, None);
+
+        let PaneTemplateType::PaneTemplate {
+            commands,
+            workspace,
+            ..
+        } = pane_template(agent.executable(), &spec, None, Default::default())
+        else {
+            panic!("expected a pane template");
+        };
+        assert_eq!(commands[0].exec, agent.executable());
+        let workspace = workspace.expect("workspace spec");
+        assert_eq!(workspace.account, Some(account.clone()));
+        assert_eq!(workspace.agent, Some(AgentId::Builtin(agent)));
+    }
+}

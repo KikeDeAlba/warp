@@ -757,7 +757,6 @@ fn on_gpu_driver_selected_callback() -> Option<Box<OnGPUDeviceSelected>> {
 }
 
 fn open_from_restored(arg: &OpenFromRestoredArg, ctx: &mut AppContext) {
-    crate::agent_workspace::brains::lifecycle::start(ctx);
     let global_resource_handles = GlobalResourceHandlesProvider::as_ref(ctx).get().clone();
     IntervalTimer::handle(ctx).update(ctx, |timer, _| {
         timer.mark_interval_end("HANDLING_OPEN_ACTION");

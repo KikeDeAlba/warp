@@ -2383,7 +2383,6 @@ pub(crate) fn initialize_app(
     // loads metadata.
     ctx.add_singleton_model(|_| RestoredAgentConversations::new());
     ctx.add_singleton_model(|_| CLIAgentSessionsModel::new());
-    agent_workspace::init(ctx);
     // ActiveAgentViewsModel is used to track active agent conversations and notify listeners when they change.
     ctx.add_singleton_model(|_| ActiveAgentViewsModel::new());
     ctx.add_singleton_model(AgentNotificationsModel::new);
@@ -2522,6 +2521,7 @@ pub(crate) fn initialize_app(
         // `LocalShellState` is available to capture it.
         HookRuntime::install_command_runner(ctx);
     }
+    agent_workspace::init(ctx);
 
     // In a sandboxed Oz runner, mint IAP tokens by self-minting via Workload
     // Identity Federation (impersonating the IAP access service account). Gated

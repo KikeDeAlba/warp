@@ -6,6 +6,7 @@ use crate::workspace::Workspace;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentWorkspaceAction {
     NewTab(new_tab::LaunchSpec),
+    ChooseBrainsAndLaunch(new_tab::LaunchSpec),
     Brains(brains::BrainsTabAction),
 }
 
@@ -19,6 +20,9 @@ pub fn handle(
     }
     match action {
         AgentWorkspaceAction::NewTab(spec) => new_tab::handle(workspace, spec, ctx),
+        AgentWorkspaceAction::ChooseBrainsAndLaunch(spec) => {
+            new_tab::choose_brains_and_launch(workspace, spec, ctx)
+        }
         AgentWorkspaceAction::Brains(action) => brains::handle_tab_action(workspace, action, ctx),
     }
 }

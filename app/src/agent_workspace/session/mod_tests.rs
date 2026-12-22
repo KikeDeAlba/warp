@@ -19,7 +19,6 @@ fn session(n: u128) -> SessionId {
 
 fn setup(app: &mut App) -> ModelHandle<AgentWorkspaceModel> {
     initialize_settings_for_tests(app);
-    app.update(AgentWorkspaceSettings::register);
     app.add_singleton_model(|_| AgentWorkspaceModel::new())
 }
 

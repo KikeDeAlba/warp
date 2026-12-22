@@ -150,7 +150,7 @@ impl Entity for GazeClient {
 impl SingletonEntity for GazeClient {}
 
 #[cfg(feature = "local_tty")]
-fn interactive_path(ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
+pub(crate) fn interactive_path(ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
     use crate::terminal::local_shell::LocalShellState;
 
     if !ctx.has_singleton_model::<LocalShellState>() {
@@ -164,6 +164,6 @@ fn interactive_path(ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> 
 }
 
 #[cfg(not(feature = "local_tty"))]
-fn interactive_path(_ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
+pub(crate) fn interactive_path(_ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
     futures::future::ready(None).boxed()
 }

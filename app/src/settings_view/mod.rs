@@ -2498,6 +2498,12 @@ impl SettingsView {
             SettingsPageViewHandle::Teams(view) => {
                 view.read(app, |view, _| view.get_modal_content())
             }
+            SettingsPageViewHandle::WorkspaceAccounts(view) => {
+                view.read(app, |view, _| view.get_modal_content())
+            }
+            SettingsPageViewHandle::WorkspaceAgents(view) => {
+                view.read(app, |view, _| view.get_modal_content())
+            }
             _ => None,
         }
     }

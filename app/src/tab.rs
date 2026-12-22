@@ -1112,6 +1112,7 @@ pub struct TabComponent<'a> {
     /// (multi-tab menu vs single-tab menu).
     is_in_multi_tab_selection: bool,
     shortcut_hint_label: Option<String>,
+    brains_indicator: Option<String>,
 }
 
 /// Structure that holds TabComponent styles.
@@ -1205,6 +1206,16 @@ impl<'a> TabComponent<'a> {
         } else {
             None
         };
+        let brains_indicator = if agent_workspace::is_enabled() {
+            let session = tab
+                .pane_group
+                .as_ref(ctx)
+                .active_session_uuid(ctx)
+                .and_then(|uuid| SessionId::from_pane_uuid(&uuid));
+            agent_workspace::brains::tab_indicator(session, ctx)
+        } else {
+            None
+        };
         let are_inputs_synced = SyncedInputState::as_ref(ctx)
             .should_sync_this_pane_group(tab.pane_group.id(), tab.pane_group.window_id(ctx));
 
@@ -1281,6 +1292,7 @@ impl<'a> TabComponent<'a> {
             locator,
             is_in_multi_tab_selection: false,
             shortcut_hint_label,
+            brains_indicator,
         }
     }
 
@@ -1771,11 +1783,18 @@ impl<'a> TabComponent<'a> {
         if self.for_drag_ghost {
             return None;
         }
-        let label = self.shortcut_hint_label.as_ref()?;
+        self.render_dimmed_suffix(self.shortcut_hint_label.as_ref()?)
+    }
+
+    fn render_brains_indicator(&self) -> Option<Box<dyn Element>> {
+        self.render_dimmed_suffix(self.brains_indicator.as_ref()?)
+    }
+
+    fn render_dimmed_suffix(&self, label: &str) -> Option<Box<dyn Element>> {
         let theme = self.appearance.theme();
         let font_size = self.styles.default.font_size.unwrap_or(12.);
         let text = Text::new_inline(
-            label.clone(),
+            label.to_owned(),
             self.styles
                 .default
                 .font_family_id
@@ -1898,6 +1917,9 @@ impl<'a> TabComponent<'a> {
                 )
                 .finish(),
             );
+            if let Some(brains) = self.render_brains_indicator() {
+                flex_row.add_child(brains);
+            }
             if let Some(hint) = self.render_shortcut_hint() {
                 flex_row.add_child(hint);
             }

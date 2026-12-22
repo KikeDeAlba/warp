@@ -70,6 +70,14 @@ pub fn tab_indicator(session: Option<SessionId>, ctx: &AppContext) -> Option<Str
     indicator_label(&binding.brains)
 }
 
+/// Refreshes the cached brain list when it is stale, so the tab menu offers current brains.
+pub fn on_tab_menu_opened(ctx: &mut AppContext) {
+    if !crate::agent_workspace::is_enabled() || !ctx.has_singleton_model::<BrainsModel>() {
+        return;
+    }
+    BrainsModel::handle(ctx).update(ctx, |model, ctx| model.refresh_brains_if_stale(ctx));
+}
+
 fn brains_action(action: BrainsTabAction) -> WorkspaceAction {
     WorkspaceAction::AgentWorkspace(AgentWorkspaceAction::Brains(action))
 }

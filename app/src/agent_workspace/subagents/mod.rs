@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
-use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use settings::Setting as _;
 use sync::{SubagentResult, SubagentSyncInput, SubagentSyncReport, plugin_result};
@@ -140,7 +139,7 @@ impl SubagentSync {
         ctx.emit(SubagentSyncEvent::Started);
         ctx.notify();
         let manifest_path = input.manifest_path.clone();
-        let path_future = interactive_path(ctx);
+        let path_future = super::gaze::interactive_path(ctx);
         ctx.spawn(
             async move {
                 let mut report = sync::sync_subagents(&input);
@@ -220,25 +219,6 @@ async fn install_antigravity(
         Err(message) => TargetOutcome::Failed(message),
     };
     report.results.push(plugin_result(&plugin.dir, outcome));
-}
-
-#[cfg(feature = "local_tty")]
-fn interactive_path(ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
-    use crate::terminal::local_shell::LocalShellState;
-
-    if !ctx.has_singleton_model::<LocalShellState>() {
-        return futures::future::ready(None).boxed();
-    }
-    LocalShellState::handle(ctx)
-        .update(ctx, |shell_state, ctx| {
-            shell_state.get_interactive_path_env_var(ctx)
-        })
-        .boxed()
-}
-
-#[cfg(not(feature = "local_tty"))]
-fn interactive_path(_ctx: &mut AppContext) -> BoxFuture<'static, Option<String>> {
-    futures::future::ready(None).boxed()
 }
 
 impl Entity for SubagentSync {
