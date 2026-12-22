@@ -20,7 +20,7 @@ Facts this design relies on (verified on `develop` at `89fe2daa7`; items still m
 2. **One hook in `create_session`** injects the env for every pane; intent (account, agent, brains) is pre-registered in a singleton model keyed by session id before `create_session` runs. Rejected: threading a new parameter through the 5 callers (conflicts with every parallel part).
 3. **New-tab launch goes through the template path** (`PaneTemplateType` gains an optional `workspace` field), reusing command queueing and fixing the template env hole. Rejected: a new `PanesLayout` variant (more surface) and reserved env keys as an intent envelope (leaks implementation into the user's shell).
 4. **Brains file semantics: the file is the only source of brains; missing file or `[]` = no brain (no memory). No Automatic mode, no global brain, no groups.** `GAZE_BRAINS_FILE` is always set.
-5. **Feature flag `FeatureFlag::AgentWorkspace`**, enabled in the fork's `RELEASE_FLAGS`. Off = upstream behavior (no env injection, no pages, no Chooser).
+5. **Feature flag `FeatureFlag::AgentWorkspace`**, enabled in the fork's `RELEASE_FLAGS`. Off = upstream behavior (no env injection, no pages, no Chooser) and `agent_workspace::init` registers no models (only `AgentWorkspaceSettings` stays registered with the other settings). A restored pane without a live binding (flag off) saves its stored `terminal_panes.agent_workspace` value verbatim, never `NULL`.
 6. **gaze is a subprocess** with `--json`, run off the main thread with a timeout; Warp never links gaze code.
 
 ## Proposed changes
@@ -332,7 +332,7 @@ impl GazeClient { pub fn run<T: DeserializeOwned + Send + 'static>(&self, args: 
 - Missing gaze: availability `Missing`; tab menu shows a disabled "Brains (gaze not installed)"; account creation marks `SetupStatus::GazeMissing`; env injection is unaffected.
 
 ### 6. Rules renderer and sync (B)
-Port of kit `src/agents/markdown.ts` (`renderForAgent`) and nursery `src/render.ts`/`build.ts` (**verify** each rule below against the TS source and port its test cases verbatim with fictional data).
+Line-based renderer for per-agent blocks; the rules below are the contract and its tests use fictional data.
 ```rust
 // rules/render.rs
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RenderAgent { Claude, Codex, OpenCode, Cursor, Gemini }
@@ -343,22 +343,30 @@ pub fn render_for_agent(source: &str, agent: RenderAgent) -> String;
 pub struct BlockMarkers { pub begin: &'static str, pub end: &'static str }
 pub const WARP_RULES_MARKERS: BlockMarkers = BlockMarkers { begin: "<!-- warp:rules:begin -->", end: "<!-- warp:rules:end -->" };
 pub const LEGACY_MARKERS: &[BlockMarkers] = &[BlockMarkers { begin: "<!-- kit:nursery:begin -->", end: "<!-- kit:nursery:end -->" }];
-pub enum ManagedBlockWarning { MissingEnd { marker: &'static str }, LegacyBlockRemoved }
+pub enum ManagedBlockWarning { LegacyBlockRemoved { marker: &'static str } }
+pub enum ManagedBlockError { MissingEnd { marker: &'static str }, MarkerInContent { marker: &'static str } }
 pub struct ManagedBlockOutcome { pub content: String, pub changed: bool, pub warnings: Vec<ManagedBlockWarning> }
-pub fn apply_managed_block(existing: Option<&str>, rendered: &str) -> ManagedBlockOutcome;
+pub fn apply_managed_block(existing: Option<&str>, rendered: &str) -> Result<ManagedBlockOutcome, ManagedBlockError>;
 ```
 Rendering rules (line-based):
 - Opener `^:::\s*agent\s+(.+?)\s*$`, closer `^:::\s*$`. Targets split on whitespace or commas, case-insensitive; `!name` negates.
 - Only positives → include iff the agent matches one; only negatives → include unless negated; mixed → negated wins, else include iff positive matches.
 - No nesting: an opener inside an open block is literal text of that block. Unclosed block runs to EOF. Stray closer outside a block is kept as text. Marker lines are never emitted.
-- After rendering, collapse `\n{3,}` to `\n\n`; trailing newline normalized to one. Rendering happens before any frontmatter parsing (subagents too). Antigravity is rendered as `Gemini` for memory files. CRLF input is accepted (**verify** kit behavior).
+- After rendering, collapse `\n{3,}` to `\n\n`; trailing newline normalized to one. Rendering happens before any frontmatter parsing (subagents too). Antigravity is rendered as `Gemini` for memory files. CRLF input is accepted.
 Managed block:
-- Remove legacy blocks first (if begin without end → remove to EOF with warning). If the warp begin/end exist → replace between them (markers kept). Begin without end → replace from begin to EOF, warning `MissingEnd`. No marker → insert at the position of a removed legacy block if any, else append with one blank line separator. Content outside is byte-identical.
-- `changed == false` → no write and no backup. Otherwise copy the previous file to `<file>.backup` (overwrite) and `write_atomic`, preserving the file's mode.
+- The legacy managed block (`<!-- kit:nursery:begin/end -->`, written by an older tool) is replaced. Markers only count as whole lines (compared after trimming); a marker inside other text is plain text.
+- Refused without writing (`TargetOutcome::Failed`, shown in the Rules page): a begin marker (warp or legacy) with no end marker after it (`MissingEnd`), and rendered rules containing any marker string (`MarkerInContent`). `RULES_TEMPLATE` contains no marker.
+- Remove legacy blocks first. If the warp begin/end exist → replace between them (markers kept). No marker → insert at the position of a removed legacy block if any, else append with one blank line separator. Content outside is byte-identical. When the file contains `\r\n`, the block and its separators use `\r\n`.
+- `changed == false` → no write and no backup. Otherwise the previous content goes to `<file>.backup` when that file is absent or identical; an existing `.backup` with different content is never overwritten: the previous content goes to `<file>.backup-<YYYYMMDDTHHMMSS.mmm>` and only the newest 5 of those are kept. Then `write_atomic`, preserving the file's mode.
+- Account destinations (`RulesDestination.account_dir`) refuse (`Failed`) a symlinked `claude/`/`codex/`/`agents/` folder or destination file and any canonical path outside the account folder (`fs_util::ensure_within_account`). Global destinations follow symlinks (dotfiles) and write the real file once.
+- `write_atomic` creates a sibling `<name>.tmp-<random hex>` with `create_new`, `O_NOFOLLOW` and the final mode (0600 for sensitive files), syncs it and renames it over the destination.
+- The source is never created by a sync: a missing `RULES.md` → status `SourceMissing`, nothing written; the page offers "Create RULES.md" (the only path that writes `RULES_TEMPLATE`). Whether the source exists is cached in `RulesSync` (refreshed at start, after each sync, on watcher events and after creating it), never probed per render.
 Targets (`rules/targets.rs`): per account → `(Claude, <acct>/claude/CLAUDE.md)`, `(Codex, <acct>/codex/AGENTS.md)`; global (if `rules_include_global`) → `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md`; filtered by `rules_targets`. Cursor has no user-level destination in v1.
+Subagents: with no source file (missing or empty `agents/`) the sync does nothing: no writes, no removals, no plugin. `Manifest::write_owned` reports `Unmanaged` when the file's hash differs from the one recorded (edited by the user); `remove_stale` deletes only absolute paths directly inside a known destination folder (any target, enabled or not) and forgets other entries (`OutsideDestinations`); the manifest is 0600. Antigravity install is `Skipped("agy is not on PATH")` (logged with the reason) instead of failing.
+Account import (`accounts::fs`): requires real markers (`.credentials.json`, `.claude.json`, or `settings.json` with `projects/` for Claude; `auth.json` for Codex; an account folder needs a `claude/` or `codex/` subfolder with those markers), rejects symlinks (`symlink_metadata`), folders containing `.git`, the home folder and its ancestors, and anything overlapping the Warp root or accounts folder (compared via the canonicalized existing prefix). It moves with `rename`, falling back to copy + byte-for-byte verification + removal across devices, and runs on a background task; the outcome arrives as `AccountStoreEvent::ImportFinished`.
 `RulesSync` (singleton): `sync_now(ctx)` runs on the background executor, returns `Vec<TargetResult { path, agent, outcome: Written | Unchanged | Failed(String), warnings }>`, stored in memory and in `sync_state_dir()/rules_last.json`. Triggers: startup, `AccountStoreEvent::AccountsChanged`, source file change (debounced 500 ms; use `watcher::BulkFilesystemWatcher` (`crates/watcher/src/lib.rs:149`) as `app/src/warp_managed_paths_watcher.rs` and `app/src/ai/skills/file_watchers/skill_watcher.rs` do), "Sync now". `auto_sync == false` disables all but "Sync now".
 
-Subagents (`subagents/`): source `agents/*.md` → `render_for_agent` per target → parse YAML frontmatter (`name` default file stem, `description` required, `tools` list, `model`, `effort`; **verify** the exact field set in kit `subagents.ts`, e.g. per-agent targets/`steps`) → body.
+Subagents (`subagents/`): source `agents/*.md` → `render_for_agent` per target → parse YAML frontmatter (`name` default file stem, `description` required, `tools` list, `model`, `effort`; the field set is the contract) → body.
 - Claude: `<dir>/agents/<name>.md`, frontmatter `name, description, tools (comma list), model` + body.
 - Codex: `<CODEX_HOME>/agents/<name>.toml`: `name`, `description`, `developer_instructions = '''…'''` (body; if it contains `'''` fall back to a basic multi-line string with escaping), `model_reasoning_effort` (`max`→`xhigh`), `[features] shell_tool = false` when `tools` lacks `Bash`.
 - OpenCode: `~/.config/opencode/agents/<name>.md`: `description`, `mode: subagent`, `steps` (if present), `permission` with `deny` for each of edit/bash/webfetch/websearch not granted by `tools`.
@@ -385,7 +393,7 @@ Unit tests in sibling `*_tests.rs` files, wired with `#[cfg(test)] #[path = "…
 | gaze types/runner (S) | fixtures for every envelope above parse; `error_envelope_maps_to_api_error`; `schema_version_2_is_incompatible`; `timeout_kills_process` (fake script); `missing_binary_reports_missing` |
 | accounts (A) | `create_makes_private_claude_and_codex_dirs`, `duplicate_name_is_rejected`, `rename_refused_while_bound`, `delete_moves_to_trash_with_timestamp`, `reload_lists_only_valid_dirs` |
 | agents (A) | `detects_builtins_in_given_path`, `hidden_builtins_are_not_launchers`, `custom_detect_defaults_to_first_word`, `launcher_order_is_builtin_then_custom` |
-| render (B) | `positive_targets_include_only_listed`, `negated_only_excludes_listed`, `mixed_negation_wins`, `comma_and_space_separated_targets`, `case_insensitive_names`, `unclosed_block_runs_to_eof`, `stray_closer_is_text`, `nested_opener_is_literal`, `collapses_three_or_more_newlines`, `antigravity_renders_as_gemini`, `frontmatter_inside_block_is_rendered_first`, plus every case ported from kit |
+| render (B) | `positive_targets_include_only_listed`, `negated_only_excludes_listed`, `mixed_negation_wins`, `comma_and_space_separated_targets`, `case_insensitive_names`, `unclosed_block_runs_to_eof`, `stray_closer_is_text`, `nested_opener_is_literal`, `collapses_three_or_more_newlines`, `antigravity_renders_as_gemini`, `frontmatter_inside_block_is_rendered_first` |
 | managed_block (B) | `replaces_between_markers_preserving_outside`, `missing_end_replaces_to_eof_with_warning`, `no_marker_appends`, `legacy_block_is_removed_and_replaced_in_place`, `unchanged_content_reports_not_changed`, `empty_file_gets_block` |
 | subagents (B) | `claude_frontmatter_shape`, `codex_toml_effort_max_maps_to_xhigh`, `codex_disables_shell_without_bash`, `codex_body_with_triple_quotes_is_escaped`, `opencode_denies_ungranted_tools`, `antigravity_maps_tools`, `unmanaged_file_is_not_overwritten`, `removed_subagent_file_is_deleted_if_unchanged` |
 | new_tab (C) | `menu_lists_terminal_then_agents_then_custom`, `account_capable_agent_listed_per_account_default_first`, `launch_spec_builds_template_with_workspace_and_command`, `chooser_is_terminal_when_flag_off` |
@@ -399,16 +407,16 @@ Validation order per AGENTS.md: targeted `cargo nextest run -p warp <module filt
 1. With AI off, Settings > Features > Default mode = "Ask (chooser)"; Cmd+T opens the menu on Terminal; Enter opens a terminal; `echo $GAZE_SESSION_ID $GAZE_BRAINS_FILE` prints both. (Behavior 10, 11)
 2. Add accounts `acme` and `globex`; the menu shows "Claude Code — acme" and "— globex"; open one; `echo $CLAUDE_CONFIG_DIR` in a split of that pane shows the default account (splits do not inherit). (2, 8, 11)
 3. Load `acme` from the tab menu; `cat $GAZE_BRAINS_FILE` shows `["acme"]`; load `globex`, unload `acme`, choose "Unload all" (file shows `[]`, agent says no brain is loaded). (14–16)
-4. Quit and relaunch (with and without persistent sessions): same `GAZE_SESSION_ID`, same brains. Close the pane: the file is deleted. (12)
+4. Quit and relaunch (with and without persistent sessions): same `GAZE_SESSION_ID`, same brains. Close the pane: the file is deleted when the pane is permanently closed (`DetachType::Closed`); with undo-close enabled that happens after the undo grace period, not when the pane disappears. A brains file Warp cannot read (malformed or a newer version) is neither rewritten nor deleted: the pane starts without brains, its tab shows "brains file unreadable", and picking brains for the pane rewrites the file. Brain changes for a closed pane are ignored. `PaneWorkspaceSnapshot` also stores `extra_env` as entered (the custom agent form warns not to put secrets there). (12)
 5. Rename `globex` to `globex2` on the Brains page: open tabs' files update. (17)
 6. Remove gaze from PATH and relaunch: Brains page shows "gaze not found"; tabs still get env vars. (19)
-7. Edit `RULES.md` with a `::: agent codex` block: after auto sync, only `AGENTS.md` files contain it; text outside the managed block in `~/.claude/CLAUDE.md` is unchanged; a `.backup` exists; an old kit block is gone. (21–23)
+7. Edit `RULES.md` with a `::: agent codex` block: after auto sync, only `AGENTS.md` files contain it; text outside the managed block in `~/.claude/CLAUDE.md` is unchanged; a `.backup` exists; an old legacy managed block is gone. (21–23)
 8. Add `agents/reviewer.md` with tools `Read, Grep`: Claude md, Codex toml with `shell_tool = false`, OpenCode md with bash/edit denied, and the Antigravity plugin are produced; deleting the source removes them. (24)
 
 ## Delegation plan
 | Step | Agent | What | Depends on | Touches |
 |---|---|---|---|---|
-| 0 | researcher | Done in S: repo-side **verify** items resolved inline; kit/nursery TS items (frontmatter fields, test cases, CRLF) remain for B | — | read-only |
+| 0 | researcher | Done in S: repo-side **verify** items resolved inline; renderer contract items (frontmatter fields, test cases, CRLF) remain for B | — | read-only |
 | 1 | developer (S) | Skeleton commit: shared-file wiring, S-owned modules complete with tests, stubs | 0 | files in the S table |
 | 2a | developer (A) | Accounts + agents + Accounts/Agents pages + `gaze setup` | 1 | A files |
 | 2b | developer (B) | Rules + subagents + Rules/Subagents pages | 1 | B files |

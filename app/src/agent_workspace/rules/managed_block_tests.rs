@@ -72,7 +72,7 @@ fn unchanged_content_reports_not_changed() {
 
 #[test]
 fn legacy_block_is_removed_and_replaced_in_place() {
-    let original = "# Personal\n\n<!-- kit:nursery:begin -->\nold nursery rules\n<!-- kit:nursery:end -->\n\n## Tail\n";
+    let original = "# Personal\n\n<!-- kit:nursery:begin -->\nold legacy rules\n<!-- kit:nursery:end -->\n\n## Tail\n";
     let outcome = apply_managed_block(Some(original), "Rule A").unwrap();
     assert_eq!(
         outcome.content,

@@ -224,7 +224,7 @@ fn source_flows_to_every_account_file_with_agent_specific_blocks() {
     let acme = &accounts[0];
     fs::create_dir_all(acme.claude_dir()).unwrap();
     fs::create_dir_all(acme.codex_dir()).unwrap();
-    let claude_before = "# Personal Claude notes\n\n<!-- kit:nursery:begin -->\nold nursery rules\n<!-- kit:nursery:end -->\n\nKeep this tail.\n";
+    let claude_before = "# Personal Claude notes\n\n<!-- kit:nursery:begin -->\nold legacy rules\n<!-- kit:nursery:end -->\n\nKeep this tail.\n";
     let codex_before = "# Personal Codex notes\n";
     fs::write(acme.claude_dir().join("CLAUDE.md"), claude_before).unwrap();
     fs::write(acme.codex_dir().join("AGENTS.md"), codex_before).unwrap();
@@ -245,7 +245,7 @@ fn source_flows_to_every_account_file_with_agent_specific_blocks() {
     assert!(claude.contains("Claude only: use worktrees."));
     assert!(claude.contains("Everything but Codex."));
     assert!(!claude.contains("Codex only"));
-    assert!(!claude.contains("old nursery rules"));
+    assert!(!claude.contains("old legacy rules"));
     assert!(!claude.contains("kit:nursery"));
     assert!(!claude.contains(":::"));
     assert!(claude.ends_with("<!-- warp:rules:end -->\n\nKeep this tail.\n"));
