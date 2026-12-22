@@ -38,6 +38,11 @@ pub enum SetupStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountStoreEvent {
     AccountsChanged,
+    /// A background import started by [`AccountStore::import`] finished.
+    ImportFinished {
+        name: AccountName,
+        result: Result<ImportKind, String>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -157,18 +162,31 @@ impl AccountStore {
         Ok(name)
     }
 
+    /// Validates the name and moves `source` into the accounts folder on a background thread.
+    /// The outcome arrives as [`AccountStoreEvent::ImportFinished`].
     pub fn import(
         &mut self,
         source: &Path,
         name: &str,
         ctx: &mut ModelContext<Self>,
-    ) -> Result<(AccountName, ImportKind), AccountError> {
+    ) -> Result<AccountName, AccountError> {
         let name = AccountName::new(name.trim())?;
         let paths = self.paths.clone().ok_or(AccountError::NoWorkspaceDir)?;
-        let kind = fs::import_account(&paths, source, &name)?;
-        self.reload(ctx);
-        self.run_setup(name.clone(), ctx);
-        Ok((name, kind))
+        let source = source.to_path_buf();
+        let target = name.clone();
+        let returned = name.clone();
+        ctx.spawn(
+            async move { fs::import_account(&paths, &source, &target) },
+            move |store, result, ctx| {
+                let result = result.map_err(|err| err.to_string());
+                if result.is_ok() {
+                    store.reload(ctx);
+                    store.run_setup(name.clone(), ctx);
+                }
+                ctx.emit(AccountStoreEvent::ImportFinished { name, result });
+            },
+        );
+        Ok(returned)
     }
 
     pub fn rename(

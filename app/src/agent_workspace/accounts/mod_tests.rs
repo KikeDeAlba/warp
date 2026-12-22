@@ -150,3 +150,50 @@ fn reload_picks_up_folders_created_outside_warp() {
         });
     });
 }
+
+async fn next_import(
+    receiver: &async_channel::Receiver<AccountStoreEvent>,
+) -> (AccountName, Result<ImportKind, String>) {
+    loop {
+        if let AccountStoreEvent::ImportFinished { name, result } = receiver.recv().await.unwrap() {
+            return (name, result);
+        }
+    }
+}
+
+#[test]
+fn import_runs_in_the_background_and_reports_the_outcome() {
+    App::test((), |mut app| async move {
+        let (dir, paths) = workspace();
+        let store = setup(&mut app, &paths);
+        let (sender, receiver) = async_channel::unbounded();
+        app.update(|ctx| {
+            ctx.subscribe_to_model(&store, move |_, event, _| {
+                let _ = sender.try_send(event.clone());
+            });
+        });
+        let source = dir.path().join("codex-acme");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("auth.json"), "{}").unwrap();
+
+        let name = store
+            .update(&mut app, |store, ctx| store.import(&source, "acme", ctx))
+            .unwrap();
+        assert_eq!(name, account("acme"));
+        assert_eq!(
+            next_import(&receiver).await,
+            (account("acme"), Ok(ImportKind::Agent(SetupAgent::Codex)))
+        );
+        assert_eq!(names(&store, &app), vec!["acme"]);
+        assert!(!source.exists());
+
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        store
+            .update(&mut app, |store, ctx| store.import(&empty, "globex", ctx))
+            .unwrap();
+        let (_, result) = next_import(&receiver).await;
+        assert!(result.unwrap_err().contains("not an account"));
+        assert_eq!(names(&store, &app), vec!["acme"]);
+    });
+}

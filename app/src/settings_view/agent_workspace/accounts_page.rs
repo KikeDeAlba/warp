@@ -17,7 +17,7 @@ use super::AgentWorkspacePageEvent;
 use super::account_name_modal::{AccountNameModal, AccountNameModalEvent, AccountNameModalMode};
 use crate::agent_workspace;
 use crate::agent_workspace::accounts::fs::ImportKind;
-use crate::agent_workspace::accounts::{Account, AccountStore, SetupStatus};
+use crate::agent_workspace::accounts::{Account, AccountStore, AccountStoreEvent, SetupStatus};
 use crate::agent_workspace::ids::{AccountName, AgentId, BuiltinAgent};
 use crate::agent_workspace::new_tab::LaunchSpec;
 use crate::agent_workspace::session::AgentWorkspaceModel;
@@ -116,7 +116,14 @@ impl AccountsPageView {
 
         if ctx.has_singleton_model::<AccountStore>() {
             let store = AccountStore::handle(ctx);
-            ctx.subscribe_to_model(&store, |me, _, _, ctx| {
+            ctx.subscribe_to_model(&store, |me, _, event, ctx| {
+                if let AccountStoreEvent::ImportFinished { name, result } = event {
+                    let (message, flavor) = match result {
+                        Ok(kind) => (import_message(name, *kind), ToastFlavor::Success),
+                        Err(err) => (format!("Import failed: {err}"), ToastFlavor::Error),
+                    };
+                    me.toast(message, flavor, ctx);
+                }
                 me.refresh_default_dropdown(ctx);
                 ctx.notify();
             });
@@ -245,13 +252,18 @@ impl AccountsPageView {
                 };
                 store
                     .update(ctx, |store, ctx| store.import(&path, name, ctx))
-                    .map(|(name, kind)| import_message(&name, kind))
+                    .map(|name| format!("Importing into account {name}…"))
             }
+        };
+        let flavor = if matches!(mode, AccountNameModalMode::Import) {
+            ToastFlavor::Default
+        } else {
+            ToastFlavor::Success
         };
         match result {
             Ok(message) => {
                 self.close_modal(ctx);
-                self.toast(message, ToastFlavor::Success, ctx);
+                self.toast(message, flavor, ctx);
             }
             Err(err) => {
                 let message = err.to_string();
