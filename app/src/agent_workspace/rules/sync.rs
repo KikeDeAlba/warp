@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::managed_block::apply_managed_block;
 use super::render::{RenderAgent, render_for_agent};
 use super::targets::RulesDestination;
-use crate::agent_workspace::fs_util::write_atomic;
+use crate::agent_workspace::fs_util::{ensure_within_account, is_atomic_temp_file, write_atomic};
 
 /// Mode for a rules file Warp creates.
 const NEW_FILE_MODE: u32 = 0o644;
@@ -15,7 +15,7 @@ const NEW_FILE_MODE: u32 = 0o644;
 pub const RULES_TEMPLATE: &str = "# Rules
 
 General rules for every coding agent. Warp writes this file into each agent CLI's user-level
-rules file between `<!-- warp:rules:begin -->` and `<!-- warp:rules:end -->`.
+rules file, inside a block it manages and keeps up to date.
 
 - Write commit messages in English.
 
@@ -99,6 +99,11 @@ fn sync_destination(
             Vec::new(),
         );
     };
+    if let Some(account_dir) = &destination.account_dir
+        && let Err(err) = ensure_within_account(account_dir, &destination.path)
+    {
+        return (TargetOutcome::Failed(err.to_string()), Vec::new());
+    }
     if !parent.exists() {
         if !destination.scope.creates_parent() {
             return (
@@ -133,15 +138,17 @@ fn sync_destination(
     }
 }
 
-/// Writes the block into `path`, keeping the previous content as `<file>.backup`. Returns whether
-/// the file changed and the block warnings.
+/// Writes the block into `path`, keeping the previous content as a backup (see
+/// [`write_backup`]). Returns whether the file changed and the block warnings. A file with an
+/// unterminated block or rendered rules that contain a marker are left untouched.
 pub fn write_managed_block(path: &Path, rendered: &str) -> io::Result<(bool, Vec<String>)> {
     let existing = match fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err),
     };
-    let outcome = apply_managed_block(existing.as_deref(), rendered);
+    let outcome = apply_managed_block(existing.as_deref(), rendered)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let warnings = outcome.warnings.iter().map(ToString::to_string).collect();
     if !outcome.changed {
         return Ok((false, warnings));
@@ -150,11 +157,79 @@ pub fn write_managed_block(path: &Path, rendered: &str) -> io::Result<(bool, Vec
         Ok(metadata) => file_mode(&metadata),
         Err(_) => NEW_FILE_MODE,
     };
-    if existing.is_some() {
-        fs::copy(path, backup_path(path))?;
+    if let Some(existing) = &existing {
+        write_backup(path, existing.as_bytes(), mode)?;
     }
     write_atomic(path, outcome.content.as_bytes(), mode)?;
     Ok((true, warnings))
+}
+
+/// How many `<file>.backup-<timestamp>` copies are kept.
+pub const MAX_TIMESTAMPED_BACKUPS: usize = 5;
+
+/// Stores `previous` as `<file>.backup`. When that backup already holds different content it is
+/// never replaced: `previous` goes to `<file>.backup-<timestamp>` instead and only the newest
+/// [`MAX_TIMESTAMPED_BACKUPS`] of those are kept.
+pub fn write_backup(path: &Path, previous: &[u8], mode: u32) -> io::Result<()> {
+    let plain = backup_path(path);
+    match fs::read(&plain) {
+        Ok(bytes) if bytes == previous => return Ok(()),
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return write_atomic(&plain, previous, mode);
+        }
+        Err(err) => return Err(err),
+    }
+    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+    let mut stamped = timestamped_backup_path(path, &stamp);
+    let mut counter = 1;
+    while fs::symlink_metadata(&stamped).is_ok() {
+        stamped = timestamped_backup_path(path, &format!("{stamp}-{counter}"));
+        counter += 1;
+    }
+    write_atomic(&stamped, previous, mode)?;
+    prune_timestamped_backups(path)
+}
+
+fn timestamped_backup_path(path: &Path, stamp: &str) -> PathBuf {
+    let mut name = backup_path(path)
+        .file_name()
+        .unwrap_or_default()
+        .to_os_string();
+    name.push(format!("-{stamp}"));
+    path.with_file_name(name)
+}
+
+/// The `<file>.backup-<timestamp>` siblings of `path`, oldest first.
+pub fn timestamped_backups(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let Some(parent) = path.parent() else {
+        return Ok(Vec::new());
+    };
+    let mut prefix = backup_path(path)
+        .file_name()
+        .unwrap_or_default()
+        .to_os_string();
+    prefix.push("-");
+    let prefix = prefix.to_string_lossy().into_owned();
+    let mut backups: Vec<PathBuf> = fs::read_dir(parent)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && !is_atomic_temp_file(&name)
+        })
+        .map(|entry| entry.path())
+        .collect();
+    backups.sort();
+    Ok(backups)
+}
+
+fn prune_timestamped_backups(path: &Path) -> io::Result<()> {
+    let backups = timestamped_backups(path)?;
+    let excess = backups.len().saturating_sub(MAX_TIMESTAMPED_BACKUPS);
+    for old in &backups[..excess] {
+        fs::remove_file(old)?;
+    }
+    Ok(())
 }
 
 pub fn backup_path(path: &Path) -> PathBuf {

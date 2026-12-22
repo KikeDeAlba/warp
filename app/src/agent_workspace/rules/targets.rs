@@ -72,6 +72,8 @@ pub struct RulesDestination {
     pub agent: RenderAgent,
     pub scope: DestinationScope,
     pub path: PathBuf,
+    /// The account folder for account destinations, which must not be left through symlinks.
+    pub account_dir: Option<PathBuf>,
 }
 
 pub fn render_agent_for(target: RulesTarget) -> RenderAgent {
@@ -92,11 +94,18 @@ pub fn rules_destinations(
     let mut destinations = Vec::new();
     let mut push = |target: RulesTarget, scope: DestinationScope, path: PathBuf| {
         if targets.contains(&target) {
+            let account_dir = match &scope {
+                DestinationScope::Account(_) => {
+                    path.parent().and_then(Path::parent).map(Path::to_path_buf)
+                }
+                DestinationScope::Global => None,
+            };
             destinations.push(RulesDestination {
                 target,
                 agent: render_agent_for(target),
                 scope,
                 path,
+                account_dir,
             });
         }
     };

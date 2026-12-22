@@ -17,6 +17,12 @@ fn destination(path: PathBuf, agent: RenderAgent, scope: DestinationScope) -> Ru
     RulesDestination {
         target: RulesTarget::Claude,
         agent,
+        account_dir: match &scope {
+            DestinationScope::Account(_) => {
+                path.parent().and_then(Path::parent).map(Path::to_path_buf)
+            }
+            DestinationScope::Global => None,
+        },
         scope,
         path,
     }
@@ -296,4 +302,188 @@ fn editing_the_source_updates_the_block_and_removes_a_dropped_section() {
     assert!(written.contains("Only this remains."));
     assert!(!written.contains("Codex only"));
     assert_eq!(written.matches("<!-- warp:rules:begin -->").count(), 1);
+}
+
+#[test]
+fn template_has_no_marker_and_applies_idempotently() {
+    use crate::agent_workspace::rules::managed_block::WARP_RULES_MARKERS;
+
+    assert!(!RULES_TEMPLATE.contains(WARP_RULES_MARKERS.begin));
+    assert!(!RULES_TEMPLATE.contains(WARP_RULES_MARKERS.end));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(&path, "# Personal\n").unwrap();
+    for agent in [RenderAgent::Claude, RenderAgent::Codex, RenderAgent::Gemini] {
+        let rendered = render_for_agent(RULES_TEMPLATE, agent);
+        write_managed_block(&path, &rendered).unwrap();
+        let (second, _) = write_managed_block(&path, &rendered).unwrap();
+        assert!(!second, "second apply changed the file for {agent:?}");
+    }
+    let destinations = [destination(
+        path.clone(),
+        RenderAgent::Claude,
+        DestinationScope::Global,
+    )];
+    sync_rules(RULES_TEMPLATE, &destinations);
+    assert_eq!(
+        sync_rules(RULES_TEMPLATE, &destinations)[0].outcome,
+        TargetOutcome::Unchanged
+    );
+    let written = fs::read_to_string(&path).unwrap();
+    assert_eq!(written.matches(WARP_RULES_MARKERS.begin).count(), 1);
+    assert_eq!(written.matches(WARP_RULES_MARKERS.end).count(), 1);
+}
+
+#[test]
+fn source_containing_a_marker_fails_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(&path, "# Personal\n").unwrap();
+    let source = "# Rules\n\nUse <!-- warp:rules:end --> carefully.\n";
+    let results = sync_rules(
+        source,
+        &[destination(
+            path.clone(),
+            RenderAgent::Claude,
+            DestinationScope::Global,
+        )],
+    );
+    assert!(
+        matches!(&results[0].outcome, TargetOutcome::Failed(reason) if reason.contains("marker"))
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# Personal\n");
+    assert!(!backup_path(&path).exists());
+}
+
+#[test]
+fn unterminated_blocks_fail_without_writing() {
+    for begin in ["<!-- warp:rules:begin -->", "<!-- kit:nursery:begin -->"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("CLAUDE.md");
+        let original = format!("# Personal\n\n{begin}\nkeep everything below\n\n## Mine\n");
+        fs::write(&path, &original).unwrap();
+
+        let results = sync_rules(
+            SOURCE,
+            &[destination(
+                path.clone(),
+                RenderAgent::Claude,
+                DestinationScope::Global,
+            )],
+        );
+
+        let TargetOutcome::Failed(reason) = &results[0].outcome else {
+            panic!("expected a failure, got {:?}", results[0].outcome);
+        };
+        assert!(reason.contains(begin));
+        assert!(results[0].outcome.summary().contains("no end marker"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(!backup_path(&path).exists());
+    }
+}
+
+#[test]
+fn crlf_file_gets_a_crlf_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("AGENTS.md");
+    fs::write(&path, "# Mine\r\nKeep.\r\n").unwrap();
+    write_managed_block(&path, "Rule A\nRule B").unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("<!-- warp:rules:begin -->\r\nRule A\r\nRule B\r\n"));
+    assert!(!written.replace("\r\n", "").contains('\n'));
+}
+
+#[test]
+fn existing_different_backup_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(&path, "# First\n").unwrap();
+    fs::write(backup_path(&path), "the user's precious backup\n").unwrap();
+
+    write_managed_block(&path, "Rule A").unwrap();
+
+    assert_eq!(
+        fs::read_to_string(backup_path(&path)).unwrap(),
+        "the user's precious backup\n"
+    );
+    let stamped = timestamped_backups(&path).unwrap();
+    assert_eq!(stamped.len(), 1);
+    assert_eq!(fs::read_to_string(&stamped[0]).unwrap(), "# First\n");
+}
+
+#[test]
+fn identical_backup_is_reused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(&path, "# First\n").unwrap();
+    fs::write(backup_path(&path), "# First\n").unwrap();
+    write_managed_block(&path, "Rule A").unwrap();
+    assert!(timestamped_backups(&path).unwrap().is_empty());
+}
+
+#[test]
+fn only_the_newest_timestamped_backups_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(backup_path(&path), "pinned\n").unwrap();
+    for round in 0..(MAX_TIMESTAMPED_BACKUPS + 3) {
+        fs::write(&path, format!("# Version {round}\n")).unwrap();
+        write_backup(&path, format!("# Version {round}\n").as_bytes(), 0o644).unwrap();
+    }
+    let stamped = timestamped_backups(&path).unwrap();
+    assert_eq!(stamped.len(), MAX_TIMESTAMPED_BACKUPS);
+    assert_eq!(
+        fs::read_to_string(stamped.last().unwrap()).unwrap(),
+        format!("# Version {}\n", MAX_TIMESTAMPED_BACKUPS + 2)
+    );
+    assert_eq!(fs::read_to_string(&stamped[0]).unwrap(), "# Version 3\n");
+    assert_eq!(fs::read_to_string(backup_path(&path)).unwrap(), "pinned\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn account_destinations_refuse_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("CLAUDE.md"), "# Not an account file\n").unwrap();
+    fs::write(outside.join("AGENTS.md"), "# Not an account file\n").unwrap();
+    let accounts: Vec<AccountLocation> = ["acme", "globex"]
+        .iter()
+        .map(|name| AccountLocation {
+            name: AccountName::new(*name).unwrap(),
+            dir: dir.path().join("accounts").join(name),
+        })
+        .collect();
+    let acme = &accounts[0];
+    fs::create_dir_all(&acme.dir).unwrap();
+    symlink(&outside, acme.claude_dir()).unwrap();
+    fs::create_dir_all(acme.codex_dir()).unwrap();
+    symlink(
+        outside.join("AGENTS.md"),
+        acme.codex_dir().join("AGENTS.md"),
+    )
+    .unwrap();
+    let globex = &accounts[1];
+    fs::create_dir_all(globex.claude_dir()).unwrap();
+
+    let results = sync_rules(SOURCE, &rules_destinations(&accounts, None, &all_targets()));
+
+    assert!(
+        matches!(&results[0].outcome, TargetOutcome::Failed(reason) if reason.contains("symbolic link"))
+    );
+    assert!(
+        matches!(&results[1].outcome, TargetOutcome::Failed(reason) if reason.contains("symbolic link"))
+    );
+    assert_eq!(results[2].outcome, TargetOutcome::Written);
+    assert_eq!(
+        fs::read_to_string(outside.join("CLAUDE.md")).unwrap(),
+        "# Not an account file\n"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("AGENTS.md")).unwrap(),
+        "# Not an account file\n"
+    );
 }
