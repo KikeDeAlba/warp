@@ -78,7 +78,11 @@ impl RulesPageView {
     }
 
     fn edit_source(&mut self, ctx: &mut ViewContext<Self>) {
-        match RulesSync::ensure_source() {
+        let result = RulesSync::ensure_source();
+        if ctx.has_singleton_model::<RulesSync>() {
+            RulesSync::handle(ctx).update(ctx, |rules, ctx| rules.refresh_source_exists(ctx));
+        }
+        match result {
             Ok(path) => ctx.emit(AgentWorkspacePageEvent::OpenFile(path)),
             Err(err) => ctx.emit(AgentWorkspacePageEvent::ShowToast {
                 message: format!("Could not create RULES.md: {err}"),
@@ -273,6 +277,10 @@ pub(super) fn sync_status_label(
     }
 }
 
+pub(super) fn source_button_label(exists: bool) -> &'static str {
+    if exists { "Edit" } else { "Create RULES.md" }
+}
+
 fn source_path_label() -> String {
     RulesSync::source_path()
         .map(|path| display_path(&path))
@@ -295,9 +303,10 @@ impl SettingsWidget for RulesSourceWidget {
         &self,
         _view: &RulesPageView,
         appearance: &Appearance,
-        _app: &AppContext,
+        app: &AppContext,
     ) -> Box<dyn Element> {
-        let exists = RulesSync::source_path().is_some_and(|path| path.exists());
+        let exists =
+            app.has_singleton_model::<RulesSync>() && RulesSync::as_ref(app).source_exists();
         render_body_item::<RulesPageAction>(
             "Rules source".into(),
             None,
@@ -305,7 +314,7 @@ impl SettingsWidget for RulesSourceWidget {
             ToggleState::Enabled,
             appearance,
             action_button(
-                if exists { "Edit" } else { "Create and edit" },
+                source_button_label(exists),
                 self.edit_button.clone(),
                 false,
                 appearance,
@@ -339,7 +348,8 @@ impl SettingsWidget for RulesSyncWidget {
             let description = match rules.status() {
                 RulesSyncStatus::SourceMissing => {
                     format!(
-                        "{} does not exist yet; create it to sync.",
+                        "{} does not exist; nothing was written. Use \"Create RULES.md\" to \
+                         start one.",
                         source_path_label()
                     )
                 }

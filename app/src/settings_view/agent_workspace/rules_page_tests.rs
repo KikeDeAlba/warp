@@ -32,3 +32,9 @@ fn sync_status_label_prefers_running_then_failure() {
     );
     assert_eq!(sync_status_label(false, None, None), "Not synced yet");
 }
+
+#[test]
+fn missing_source_offers_to_create_it() {
+    assert_eq!(source_button_label(false), "Create RULES.md");
+    assert_eq!(source_button_label(true), "Edit");
+}

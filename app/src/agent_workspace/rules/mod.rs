@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Local};
 use settings::Setting as _;
 use targets::{AccountLocation, GlobalLocations, RulesDestination, rules_destinations};
+use warp_core::safe_warn;
 use warpui::{Entity, ModelContext, SingletonEntity};
 
 use super::accounts::{AccountStore, AccountStoreEvent};
@@ -38,6 +39,7 @@ pub enum RulesSyncStatus {
 pub struct RulesSync {
     status: RulesSyncStatus,
     results: Vec<TargetResult>,
+    source_exists: bool,
     started: bool,
     resync_requested: bool,
     #[cfg(not(target_family = "wasm"))]
@@ -55,6 +57,7 @@ impl RulesSync {
         Self {
             status: RulesSyncStatus::NeverSynced,
             results: Vec::new(),
+            source_exists: false,
             started: false,
             resync_requested: false,
             #[cfg(not(target_family = "wasm"))]
@@ -69,17 +72,20 @@ impl RulesSync {
             return;
         }
         self.started = true;
+        self.refresh_source_exists(ctx);
         if ctx.has_singleton_model::<AccountStore>() {
             ctx.subscribe_to_model(
                 &AccountStore::handle(ctx),
                 |me, _, event, ctx| match event {
                     AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
+                    AccountStoreEvent::ImportFinished { .. } => {}
                 },
             );
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(paths) = WorkspacePaths::from_app() {
             self.watcher = watch::watch_file_parent(&paths.rules_source(), ctx, |me, ctx| {
+                me.refresh_source_exists(ctx);
                 me.sync_if_automatic(ctx)
             });
         }
@@ -98,11 +104,31 @@ impl RulesSync {
         self.status == RulesSyncStatus::Syncing
     }
 
+    /// Whether `RULES.md` existed the last time it was checked: at start, after each sync, on
+    /// every change in its folder and after [`RulesSync::ensure_source`]. Cached so rendering
+    /// never touches the file system.
+    pub fn source_exists(&self) -> bool {
+        self.source_exists
+    }
+
+    pub fn refresh_source_exists(&mut self, ctx: &mut ModelContext<Self>) {
+        let exists = Self::source_path().is_some_and(|path| path.is_file());
+        self.set_source_exists(exists, ctx);
+    }
+
+    fn set_source_exists(&mut self, exists: bool, ctx: &mut ModelContext<Self>) {
+        if self.source_exists != exists {
+            self.source_exists = exists;
+            ctx.notify();
+        }
+    }
+
     pub fn source_path() -> Option<PathBuf> {
         WorkspacePaths::from_app().map(|paths| paths.rules_source())
     }
 
-    /// The source path, created from the template when missing.
+    /// The source path, created from the template when missing. Only called when the user asks
+    /// for it; syncing never creates the source.
     pub fn ensure_source() -> std::io::Result<PathBuf> {
         let path = Self::source_path().ok_or_else(|| {
             std::io::Error::new(
@@ -158,11 +184,13 @@ impl RulesSync {
                     SyncRun::SourceMissing => {
                         me.status = RulesSyncStatus::SourceMissing;
                         me.results.clear();
+                        me.set_source_exists(false, ctx);
                     }
                     SyncRun::Failed(message) => me.status = RulesSyncStatus::Failed(message),
                     SyncRun::Done(results) => {
                         me.status = RulesSyncStatus::Synced { at: Local::now() };
                         me.results = results;
+                        me.set_source_exists(true, ctx);
                     }
                 }
                 ctx.emit(RulesSyncEvent::Synced);
@@ -189,9 +217,13 @@ fn run_sync(paths: &WorkspacePaths, destinations: &[RulesDestination]) -> SyncRu
     };
     let results = sync::sync_rules(&source, destinations);
     for result in results.iter().filter(|result| result.outcome.is_failure()) {
-        log::warn!(
-            "Failed to sync agent rules to {}",
-            sync::display_path(&result.path)
+        safe_warn!(
+            safe: ("Failed to sync agent rules to a {} destination", result.agent.names()[0]),
+            full: (
+                "Failed to sync agent rules to {}: {}",
+                sync::display_path(&result.path),
+                result.outcome.summary()
+            )
         );
     }
     if let Err(err) = sync::save_results(&last_results_path(paths), &results) {
