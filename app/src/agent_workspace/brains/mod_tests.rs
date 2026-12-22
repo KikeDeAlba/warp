@@ -319,14 +319,8 @@ fn brain_page_operations_run_the_gaze_commands_and_rewrite_open_bindings() {
             next_outcome(&events).await,
             BrainsModelEvent::OperationSucceeded(message) if message.starts_with("Merged globex2 into acme")
         ));
-        assert_eq!(
-            brains_of(&app, &workspace, session(1)),
-            vec![brain("acme")]
-        );
-        assert_eq!(
-            brains_of(&app, &workspace, session(2)),
-            vec![brain("acme")]
-        );
+        assert_eq!(brains_of(&app, &workspace, session(1)), vec![brain("acme")]);
+        assert_eq!(brains_of(&app, &workspace, session(2)), vec![brain("acme")]);
 
         brains.update(&mut app, |model, ctx| {
             model.remove_brain(brain("initech"), false, ctx)
@@ -407,10 +401,7 @@ fn failed_gaze_operation_leaves_open_bindings_untouched() {
             next_outcome(&events).await,
             BrainsModelEvent::OperationFailed("brain taken already exists".to_owned())
         );
-        assert_eq!(
-            brains_of(&app, &workspace, session(1)),
-            vec![brain("acme")]
-        );
+        assert_eq!(brains_of(&app, &workspace, session(1)), vec![brain("acme")]);
         assert_eq!(gaze.calls(), vec!["brain rename acme taken --json"]);
     });
 }
