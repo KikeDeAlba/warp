@@ -69,7 +69,7 @@ fn removed_subagent_file_is_deleted_if_unchanged() {
     fs::remove_file(&gone).unwrap();
 
     let keep: HashSet<PathBuf> = [kept.clone()].into_iter().collect();
-    let mut removals = manifest.remove_stale(&keep);
+    let mut removals = manifest.remove_stale(&keep, &[dir.path().to_path_buf()]);
     removals.sort_by(|a, b| a.0.cmp(&b.0));
 
     assert_eq!(
@@ -103,4 +103,64 @@ fn manifest_round_trips_and_tolerates_garbage() {
 
     fs::write(&path, "not json").unwrap();
     assert_eq!(Manifest::load(&path), Manifest::empty());
+}
+
+#[test]
+fn file_edited_after_warp_wrote_it_is_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reviewer.md");
+    let mut manifest = Manifest::empty();
+    manifest.write_owned(&path, "v1").unwrap();
+    fs::write(&path, "edited by the user").unwrap();
+
+    assert_eq!(
+        manifest.write_owned(&path, "v2").unwrap(),
+        OwnedWrite::Unmanaged
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "edited by the user");
+}
+
+#[test]
+fn stale_entries_outside_known_dirs_are_forgotten_not_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join("agents");
+    fs::create_dir_all(&agents).unwrap();
+    let elsewhere = dir.path().join("important.txt");
+    let nested = agents.join("deep").join("x.md");
+    let traversal = agents.join("..").join("important.txt");
+    fs::write(&elsewhere, "keep me").unwrap();
+    let mut manifest = Manifest::empty();
+    for path in [&elsewhere, &nested, &traversal] {
+        manifest
+            .files
+            .insert(path.clone(), content_hash(b"keep me"));
+    }
+    manifest
+        .files
+        .insert(PathBuf::from("relative.md"), content_hash(b"keep me"));
+
+    let removals = manifest.remove_stale(&HashSet::new(), std::slice::from_ref(&agents));
+
+    assert_eq!(removals.len(), 4);
+    assert!(
+        removals
+            .iter()
+            .all(|(_, removal)| *removal == StaleRemoval::OutsideDestinations)
+    );
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "keep me");
+    assert!(manifest.files.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn manifest_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(MANIFEST_FILE);
+    Manifest::empty().save(&path).unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 }

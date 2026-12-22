@@ -4,6 +4,7 @@ use chrono::{DateTime, Local};
 use futures::future::BoxFuture;
 use settings::Setting as _;
 use sync::{SubagentResult, SubagentSyncInput, SubagentSyncReport, plugin_result};
+use warp_core::safe_warn;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
 
 use super::accounts::{AccountStore, AccountStoreEvent};
@@ -78,6 +79,7 @@ impl SubagentSync {
                 &AccountStore::handle(ctx),
                 |me, _, event, ctx| match event {
                     AccountStoreEvent::AccountsChanged => me.sync_if_automatic(ctx),
+                    AccountStoreEvent::ImportFinished { .. } => {}
                 },
             );
         }
@@ -156,10 +158,14 @@ impl SubagentSync {
             .iter()
             .filter(|result| result.outcome.is_failure())
         {
-            log::warn!(
-                "Failed to sync subagent {} to {}",
-                result.subagent,
-                super::rules::sync::display_path(&result.path)
+            safe_warn!(
+                safe: ("Failed to sync a subagent to a {:?} destination", result.target),
+                full: (
+                    "Failed to sync subagent {} to {}: {}",
+                    result.subagent,
+                    super::rules::sync::display_path(&result.path),
+                    result.outcome.summary()
+                )
             );
         }
         self.status = match report.error {
@@ -189,6 +195,9 @@ fn sync_input(ctx: &AppContext) -> Option<SubagentSyncInput> {
     })
 }
 
+/// Why the Antigravity plugin was not installed when `agy` is missing.
+pub const AGY_MISSING_REASON: &str = "agy is not on PATH";
+
 async fn install_antigravity(
     report: &mut SubagentSyncReport,
     manifest_path: &std::path::Path,
@@ -205,9 +214,10 @@ async fn install_antigravity(
     }
     let path_env = path_future.await;
     let Some(agy) = antigravity::resolve_agy(path_env.as_deref()) else {
+        log::warn!("Skipped installing the Antigravity subagents plugin: {AGY_MISSING_REASON}");
         report.results.push(plugin_result(
             &plugin.dir,
-            TargetOutcome::Failed("agy not found".to_owned()),
+            TargetOutcome::Skipped(AGY_MISSING_REASON.to_owned()),
         ));
         return;
     };
@@ -226,3 +236,7 @@ impl Entity for SubagentSync {
 }
 
 impl SingletonEntity for SubagentSync {}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

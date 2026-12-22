@@ -7,6 +7,7 @@ use super::codex::subagent_for_codex;
 use super::manifest::{Manifest, OwnedWrite, StaleRemoval};
 use super::opencode::subagent_for_opencode;
 use super::source::{SubagentSource, load_sources};
+use crate::agent_workspace::fs_util::ensure_within_account;
 use crate::agent_workspace::rules::sync::{TargetOutcome, display_path};
 use crate::agent_workspace::rules::targets::{AccountLocation, DestinationScope, GlobalLocations};
 use crate::agent_workspace::settings::SubagentTarget;
@@ -51,6 +52,7 @@ pub struct SubagentSyncReport {
 struct Destination {
     target: SubagentTarget,
     scope: DestinationScope,
+    account_dir: Option<PathBuf>,
     dir: PathBuf,
     extension: &'static str,
     renderer: Renderer,
@@ -68,15 +70,16 @@ impl Destination {
     }
 }
 
-fn file_destinations(input: &SubagentSyncInput) -> Vec<Destination> {
+fn file_destinations(input: &SubagentSyncInput, targets: &[SubagentTarget]) -> Vec<Destination> {
     let mut destinations = Vec::new();
-    let enabled = |target| input.targets.contains(&target);
+    let enabled = |target| targets.contains(&target);
     for account in &input.accounts {
         let scope = DestinationScope::Account(account.name.clone());
         if enabled(SubagentTarget::Claude) {
             destinations.push(Destination {
                 target: SubagentTarget::Claude,
                 scope: scope.clone(),
+                account_dir: Some(account.dir.clone()),
                 dir: account.claude_dir().join("agents"),
                 extension: "md",
                 renderer: subagent_for_claude,
@@ -86,6 +89,7 @@ fn file_destinations(input: &SubagentSyncInput) -> Vec<Destination> {
             destinations.push(Destination {
                 target: SubagentTarget::Codex,
                 scope,
+                account_dir: Some(account.dir.clone()),
                 dir: account.codex_dir().join("agents"),
                 extension: "toml",
                 renderer: subagent_for_codex,
@@ -118,6 +122,7 @@ fn file_destinations(input: &SubagentSyncInput) -> Vec<Destination> {
                 destinations.push(Destination {
                     target,
                     scope: DestinationScope::Global,
+                    account_dir: None,
                     dir: cli_dir.join("agents"),
                     extension,
                     renderer,
@@ -129,7 +134,7 @@ fn file_destinations(input: &SubagentSyncInput) -> Vec<Destination> {
 }
 
 /// Writes every valid subagent to every destination, removes files of subagents that no longer
-/// exist and regenerates the Antigravity plugin.
+/// exist and regenerates the Antigravity plugin. Without any source file nothing is touched.
 pub fn sync_subagents(input: &SubagentSyncInput) -> SubagentSyncReport {
     let sources = match load_sources(&input.source_dir) {
         Ok(sources) => sources,
@@ -140,11 +145,14 @@ pub fn sync_subagents(input: &SubagentSyncInput) -> SubagentSyncReport {
             };
         }
     };
+    if sources.is_empty() {
+        return SubagentSyncReport::default();
+    }
     let mut manifest = Manifest::load(&input.manifest_path);
     let mut results = Vec::new();
     let mut keep: HashSet<PathBuf> = HashSet::new();
 
-    for destination in file_destinations(input) {
+    for destination in file_destinations(input, &input.targets) {
         let cli_dir = destination.dir.parent().unwrap_or(&destination.dir);
         let available = destination.scope.creates_parent() || cli_dir.exists();
         for source in &sources {
@@ -153,7 +161,14 @@ pub fn sync_subagents(input: &SubagentSyncInput) -> SubagentSyncReport {
             if !source.is_valid() {
                 continue;
             }
-            let outcome = if !available {
+            let guard = destination
+                .account_dir
+                .as_ref()
+                .map(|account_dir| ensure_within_account(account_dir, &path))
+                .transpose();
+            let outcome = if let Err(err) = guard {
+                TargetOutcome::Failed(err.to_string())
+            } else if !available {
                 TargetOutcome::Skipped(format!("{} does not exist", display_path(cli_dir)))
             } else {
                 match manifest.write_owned(&path, &destination.render(source)) {
@@ -175,7 +190,12 @@ pub fn sync_subagents(input: &SubagentSyncInput) -> SubagentSyncReport {
         }
     }
 
-    let removed = manifest.remove_stale(&keep);
+    let all_targets: Vec<SubagentTarget> = enum_iterator::all::<SubagentTarget>().collect();
+    let known_dirs: Vec<PathBuf> = file_destinations(input, &all_targets)
+        .into_iter()
+        .map(|destination| destination.dir)
+        .collect();
+    let removed = manifest.remove_stale(&keep, &known_dirs);
 
     let antigravity = input
         .targets

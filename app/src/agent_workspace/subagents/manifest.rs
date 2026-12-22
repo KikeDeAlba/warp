@@ -5,7 +5,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::agent_workspace::fs_util::write_atomic;
+use crate::agent_workspace::fs_util::{PRIVATE_FILE_MODE, write_atomic};
 
 pub const MANIFEST_FILE: &str = "subagents_manifest.json";
 const MANIFEST_VERSION: u32 = 1;
@@ -37,6 +37,8 @@ pub enum StaleRemoval {
     /// Edited by the user after Warp wrote it; kept and forgotten.
     KeptModified,
     AlreadyGone,
+    /// Not under any known destination folder (or not absolute); forgotten without deleting.
+    OutsideDestinations,
     Failed(String),
 }
 
@@ -71,10 +73,11 @@ impl Manifest {
             fs::create_dir_all(parent)?;
         }
         let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        write_atomic(path, &json, FILE_MODE)
+        write_atomic(path, &json, PRIVATE_FILE_MODE)
     }
 
-    /// Writes `content` to `path` when the file is absent, owned by Warp or already identical.
+    /// Writes `content` to `path` when the file is absent, already identical, or still exactly
+    /// what Warp last wrote there. A file Warp never wrote, or one edited since, is `Unmanaged`.
     pub fn write_owned(&mut self, path: &Path, content: &str) -> io::Result<OwnedWrite> {
         let existing = match fs::read(path) {
             Ok(bytes) => Some(bytes),
@@ -87,7 +90,9 @@ impl Manifest {
                 self.files.insert(path.to_path_buf(), hash);
                 Ok(OwnedWrite::Unchanged)
             }
-            Some(_) if !self.files.contains_key(path) => Ok(OwnedWrite::Unmanaged),
+            Some(bytes) if self.files.get(path) != Some(&content_hash(&bytes)) => {
+                Ok(OwnedWrite::Unmanaged)
+            }
             _ => {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)?;
@@ -99,8 +104,14 @@ impl Manifest {
         }
     }
 
-    /// Deletes owned files that are not in `keep`, when the user has not edited them since.
-    pub fn remove_stale(&mut self, keep: &HashSet<PathBuf>) -> Vec<(PathBuf, StaleRemoval)> {
+    /// Deletes owned files that are not in `keep`, when the user has not edited them since. Only
+    /// absolute paths directly inside one of `allowed_dirs` are ever deleted; other entries are
+    /// forgotten.
+    pub fn remove_stale(
+        &mut self,
+        keep: &HashSet<PathBuf>,
+        allowed_dirs: &[PathBuf],
+    ) -> Vec<(PathBuf, StaleRemoval)> {
         let stale: Vec<(PathBuf, String)> = self
             .files
             .iter()
@@ -109,6 +120,18 @@ impl Manifest {
             .collect();
         let mut removals = Vec::new();
         for (path, hash) in stale {
+            let allowed = path.is_absolute()
+                && path
+                    .components()
+                    .all(|component| !matches!(component, std::path::Component::ParentDir))
+                && path
+                    .parent()
+                    .is_some_and(|parent| allowed_dirs.iter().any(|dir| dir == parent));
+            if !allowed {
+                self.files.remove(&path);
+                removals.push((path, StaleRemoval::OutsideDestinations));
+                continue;
+            }
             let removal = match fs::read(&path) {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => StaleRemoval::AlreadyGone,
                 Err(err) => StaleRemoval::Failed(err.to_string()),

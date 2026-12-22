@@ -78,10 +78,15 @@ fn writes_every_format_and_skips_missing_cli_dirs() {
 }
 
 #[test]
-fn deleting_the_source_removes_owned_files() {
+fn deleting_a_source_removes_its_owned_files() {
     let fixture = fixture(&[SubagentTarget::Claude, SubagentTarget::Codex]);
     let source = fixture.input.source_dir.join("reviewer.md");
     fs::write(&source, REVIEWER).unwrap();
+    fs::write(
+        fixture.input.source_dir.join("planner.md"),
+        REVIEWER.replace("name: reviewer", "name: planner"),
+    )
+    .unwrap();
     sync_subagents(&fixture.input);
     let claude = fixture.home.join(".claude/agents/reviewer.md");
     assert!(claude.exists());
@@ -91,6 +96,7 @@ fn deleting_the_source_removes_owned_files() {
 
     assert!(!claude.exists());
     assert!(!fixture.home.join(".codex/agents/reviewer.toml").exists());
+    assert!(fixture.home.join(".claude/agents/planner.md").exists());
     assert!(
         report
             .removed
@@ -98,6 +104,91 @@ fn deleting_the_source_removes_owned_files() {
             .all(|(_, removal)| *removal == StaleRemoval::Deleted)
     );
     assert_eq!(report.removed.len(), 4);
+}
+
+#[test]
+fn without_sources_nothing_is_touched() {
+    let fixture = fixture(&all_targets());
+    let source = fixture.input.source_dir.join("reviewer.md");
+    fs::write(&source, REVIEWER).unwrap();
+    sync_subagents(&fixture.input);
+    let claude = fixture.home.join(".claude/agents/reviewer.md");
+    let manifest_before = fs::read(&fixture.input.manifest_path).unwrap();
+
+    fs::remove_file(&source).unwrap();
+    let report = sync_subagents(&fixture.input);
+
+    assert_eq!(report, SubagentSyncReport::default());
+    assert!(claude.exists());
+    assert_eq!(
+        fs::read(&fixture.input.manifest_path).unwrap(),
+        manifest_before
+    );
+
+    fs::remove_dir_all(&fixture.input.source_dir).unwrap();
+    assert_eq!(
+        sync_subagents(&fixture.input),
+        SubagentSyncReport::default()
+    );
+}
+
+#[test]
+fn first_sync_without_sources_writes_nothing() {
+    let fixture = fixture(&all_targets());
+    let report = sync_subagents(&fixture.input);
+    assert_eq!(report, SubagentSyncReport::default());
+    assert!(!fixture.input.manifest_path.exists());
+    assert!(!fixture.input.plugin_dir.exists());
+    assert!(!fixture.input.accounts[0].dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn account_destinations_refuse_symlinked_folders() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = fixture(&[SubagentTarget::Claude, SubagentTarget::Codex]);
+    fs::write(fixture.input.source_dir.join("reviewer.md"), REVIEWER).unwrap();
+    let outside = fixture.home.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let account = &fixture.input.accounts[0];
+    fs::create_dir_all(account.claude_dir()).unwrap();
+    symlink(&outside, account.claude_dir().join("agents")).unwrap();
+    fs::create_dir_all(&account.dir).unwrap();
+    symlink(&outside, account.codex_dir()).unwrap();
+
+    let report = sync_subagents(&fixture.input);
+
+    let account_results: Vec<_> = report
+        .results
+        .iter()
+        .filter(|result| result.scope == "acme")
+        .collect();
+    assert_eq!(account_results.len(), 2);
+    for result in account_results {
+        assert!(
+            matches!(&result.outcome, TargetOutcome::Failed(reason) if reason.contains("symbolic link")),
+            "{result:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(fixture.home.join(".claude/agents/reviewer.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn global_destinations_follow_symlinked_folders() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = fixture(&[SubagentTarget::Claude]);
+    fs::write(fixture.input.source_dir.join("reviewer.md"), REVIEWER).unwrap();
+    let dotfiles = fixture.home.join("dotfiles").join("claude-agents");
+    fs::create_dir_all(&dotfiles).unwrap();
+    symlink(&dotfiles, fixture.home.join(".claude/agents")).unwrap();
+
+    sync_subagents(&fixture.input);
+
+    assert!(dotfiles.join("reviewer.md").exists());
 }
 
 #[test]
