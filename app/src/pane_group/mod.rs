@@ -1695,6 +1695,11 @@ impl PaneGroup {
                             },
                         )
                 };
+                agent_workspace::brains::lifecycle::restore_pane_binding(
+                    uuid.0.as_slice(),
+                    terminal_snapshot.agent_workspace.as_deref(),
+                    ctx,
+                );
                 let (terminal_view, terminal_manager) = PaneGroup::create_session(
                     startup_directory,
                     HashMap::new(),
@@ -2185,6 +2190,7 @@ impl PaneGroup {
                             shell_launch_data: None,
                             input_config: Some(InputConfig::new(app)),
                             llm_model_override: None,
+                            agent_workspace: None,
                             active_profile_id: None,
                             conversation_ids_to_restore: Vec::new(),
                             active_conversation_id: None,

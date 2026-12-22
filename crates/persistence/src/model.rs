@@ -433,6 +433,8 @@ pub struct TerminalPane {
     pub conversation_ids: Option<String>,
     /// The active conversation ID if the agent view was open in fullscreen mode.
     pub active_conversation_id: Option<String>,
+    /// Serialized JSON of the pane's agent workspace binding (account, agent, brains).
+    pub agent_workspace: Option<String>,
 }
 
 #[derive(Identifiable, Queryable, Selectable)]
@@ -611,6 +613,8 @@ pub struct NewTerminalPane {
     pub conversation_ids: Option<String>,
     /// The active conversation ID if the agent view was open in fullscreen mode.
     pub active_conversation_id: Option<String>,
+    /// Serialized JSON of the pane's agent workspace binding (account, agent, brains).
+    pub agent_workspace: Option<String>,
 }
 
 #[derive(Insertable)]

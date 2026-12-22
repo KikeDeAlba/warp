@@ -757,6 +757,7 @@ fn on_gpu_driver_selected_callback() -> Option<Box<OnGPUDeviceSelected>> {
 }
 
 fn open_from_restored(arg: &OpenFromRestoredArg, ctx: &mut AppContext) {
+    crate::agent_workspace::brains::lifecycle::start(ctx);
     let global_resource_handles = GlobalResourceHandlesProvider::as_ref(ctx).get().clone();
     IntervalTimer::handle(ctx).update(ctx, |timer, _| {
         timer.mark_interval_end("HANDLING_OPEN_ACTION");
@@ -919,6 +920,8 @@ fn open_from_restored(arg: &OpenFromRestoredArg, ctx: &mut AppContext) {
 
     #[cfg(all(feature = "local_tty", unix))]
     prune_persistent_sessions(arg.app_state.as_ref(), ctx);
+
+    crate::agent_workspace::brains::lifecycle::on_startup(arg.app_state.as_ref(), ctx);
 }
 
 /// Kills daemon sessions that no restored terminal pane will reattach to.
