@@ -160,3 +160,55 @@ fn installed_plugin_is_not_reinstalled_until_it_changes() {
             .needs_install
     );
 }
+
+#[test]
+fn one_source_renders_claude_codex_and_opencode_files() {
+    let fixture = fixture(&all_targets());
+    fs::create_dir_all(fixture.home.join(".config/opencode")).unwrap();
+    fs::write(
+        fixture.input.source_dir.join("reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews the Acme diff.\ntools: Read, Grep\nmodel: opus\neffort: max\n---\n\nReview the diff for Acme.\n",
+    )
+    .unwrap();
+
+    let report = sync_subagents(&fixture.input);
+
+    assert_eq!(report.error, None);
+    let claude = fs::read_to_string(fixture.home.join(".claude/agents/reviewer.md")).unwrap();
+    assert!(claude.starts_with("---\nname: reviewer\n"));
+    assert!(claude.contains("description: Reviews the Acme diff."));
+    assert!(claude.contains("Review the diff for Acme."));
+
+    let codex = fs::read_to_string(fixture.home.join(".codex/agents/reviewer.toml")).unwrap();
+    let parsed: toml::Value = toml::from_str(&codex).unwrap();
+    assert_eq!(parsed["name"].as_str(), Some("reviewer"));
+    assert_eq!(
+        parsed["description"].as_str(),
+        Some("Reviews the Acme diff.")
+    );
+    assert_eq!(parsed["model_reasoning_effort"].as_str(), Some("xhigh"));
+    assert_eq!(parsed["features"]["shell_tool"].as_bool(), Some(false));
+    assert!(
+        parsed["developer_instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Review the diff for Acme.")
+    );
+
+    let opencode =
+        fs::read_to_string(fixture.home.join(".config/opencode/agents/reviewer.md")).unwrap();
+    assert!(opencode.contains("mode: subagent"));
+    assert!(opencode.contains("description: \"Reviews the Acme diff.\""));
+    assert!(opencode.contains("bash: deny"));
+    assert!(opencode.contains("edit: deny"));
+    assert!(opencode.contains("Review the diff for Acme."));
+
+    let account = &fixture.input.accounts[0];
+    assert!(
+        account
+            .codex_dir()
+            .join("agents")
+            .join("reviewer.toml")
+            .exists()
+    );
+}

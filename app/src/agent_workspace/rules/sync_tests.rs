@@ -202,3 +202,98 @@ fn results_round_trip_to_json() {
     assert_eq!(json[0]["outcome"]["kind"], "failed");
     assert_eq!(json[0]["outcome"]["detail"], "denied");
 }
+
+const FLOW_SOURCE: &str = "# Acme rules\n\nCommit in English.\n\n::: agent claude\nClaude only: use worktrees.\n:::\n\n::: agent codex\nCodex only: run the formatter.\n:::\n\n::: agent !codex\nEverything but Codex.\n:::\n";
+
+#[test]
+fn source_flows_to_every_account_file_with_agent_specific_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let accounts: Vec<AccountLocation> = ["acme", "globex"]
+        .iter()
+        .map(|name| AccountLocation {
+            name: AccountName::new(*name).unwrap(),
+            dir: dir.path().join("accounts").join(name),
+        })
+        .collect();
+    let acme = &accounts[0];
+    fs::create_dir_all(acme.claude_dir()).unwrap();
+    fs::create_dir_all(acme.codex_dir()).unwrap();
+    let claude_before = "# Personal Claude notes\n\n<!-- kit:nursery:begin -->\nold nursery rules\n<!-- kit:nursery:end -->\n\nKeep this tail.\n";
+    let codex_before = "# Personal Codex notes\n";
+    fs::write(acme.claude_dir().join("CLAUDE.md"), claude_before).unwrap();
+    fs::write(acme.codex_dir().join("AGENTS.md"), codex_before).unwrap();
+
+    let destinations = rules_destinations(&accounts, None, &all_targets());
+    let results = sync_rules(FLOW_SOURCE, &destinations);
+
+    assert_eq!(results.len(), 4);
+    assert!(
+        results
+            .iter()
+            .all(|result| result.outcome == TargetOutcome::Written)
+    );
+
+    let claude = fs::read_to_string(acme.claude_dir().join("CLAUDE.md")).unwrap();
+    assert!(claude.starts_with("# Personal Claude notes\n\n<!-- warp:rules:begin -->\n"));
+    assert!(claude.contains("Commit in English."));
+    assert!(claude.contains("Claude only: use worktrees."));
+    assert!(claude.contains("Everything but Codex."));
+    assert!(!claude.contains("Codex only"));
+    assert!(!claude.contains("old nursery rules"));
+    assert!(!claude.contains("kit:nursery"));
+    assert!(!claude.contains(":::"));
+    assert!(claude.ends_with("<!-- warp:rules:end -->\n\nKeep this tail.\n"));
+    assert_eq!(claude.matches("<!-- warp:rules:begin -->").count(), 1);
+    assert_eq!(
+        fs::read_to_string(backup_path(&acme.claude_dir().join("CLAUDE.md"))).unwrap(),
+        claude_before
+    );
+
+    let codex = fs::read_to_string(acme.codex_dir().join("AGENTS.md")).unwrap();
+    assert!(codex.starts_with("# Personal Codex notes\n\n<!-- warp:rules:begin -->\n"));
+    assert!(codex.contains("Codex only: run the formatter."));
+    assert!(!codex.contains("Claude only"));
+    assert!(!codex.contains("Everything but Codex."));
+    assert_eq!(
+        fs::read_to_string(backup_path(&acme.codex_dir().join("AGENTS.md"))).unwrap(),
+        codex_before
+    );
+
+    let globex = &accounts[1];
+    let globex_claude = fs::read_to_string(globex.claude_dir().join("CLAUDE.md")).unwrap();
+    assert!(globex_claude.contains("Claude only: use worktrees."));
+    assert!(!backup_path(&globex.claude_dir().join("CLAUDE.md")).exists());
+
+    let again = sync_rules(FLOW_SOURCE, &destinations);
+    assert!(
+        again
+            .iter()
+            .all(|result| result.outcome == TargetOutcome::Unchanged)
+    );
+    assert_eq!(
+        fs::read_to_string(acme.claude_dir().join("CLAUDE.md")).unwrap(),
+        claude
+    );
+}
+
+#[test]
+fn editing_the_source_updates_the_block_and_removes_a_dropped_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("AGENTS.md");
+    fs::write(&path, "# Mine\n").unwrap();
+    let destinations = [destination(
+        path.clone(),
+        RenderAgent::Codex,
+        DestinationScope::Global,
+    )];
+
+    sync_rules(FLOW_SOURCE, &destinations);
+    let results = sync_rules("# Acme rules\n\nOnly this remains.\n", &destinations);
+
+    assert_eq!(results[0].outcome, TargetOutcome::Written);
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.starts_with("# Mine\n"));
+    assert!(written.contains("Only this remains."));
+    assert!(!written.contains("Codex only"));
+    assert_eq!(written.matches("<!-- warp:rules:begin -->").count(), 1);
+}
