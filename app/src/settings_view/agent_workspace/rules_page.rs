@@ -1,38 +1,119 @@
+use std::path::PathBuf;
+
+use settings::{Setting as _, ToggleableSetting as _};
+use warp_errors::report_if_error;
+use warpui::elements::{Element, Flex, MouseStateHandle, ParentElement, Text};
 use warpui::keymap::ContextPredicate;
-use warpui::{Action, AppContext, Element, Entity, TypedActionView, View, ViewContext, ViewHandle};
+use warpui::ui_components::button::ButtonVariant;
+use warpui::ui_components::components::UiComponent;
+use warpui::ui_components::switch::SwitchStateHandle;
+use warpui::{
+    Action, AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, ViewHandle,
+};
 
 use super::{AgentWorkspacePageEvent, PageDescriptionWidget};
 use crate::agent_workspace;
+use crate::agent_workspace::rules::sync::display_path;
+use crate::agent_workspace::rules::targets::rules_target_label;
+use crate::agent_workspace::rules::{RulesSync, RulesSyncStatus, TargetOutcome};
+use crate::agent_workspace::settings::{AgentWorkspaceSettings, RulesTarget};
+use crate::appearance::Appearance;
 use crate::settings_view::settings_page::{
-    MatchData, PageTitle, PageType, SettingsPageMeta, SettingsPageViewHandle, SettingsWidget,
+    CONTENT_FONT_SIZE, LocalOnlyIconState, MatchData, PageTitle, PageType, SettingsPageMeta,
+    SettingsPageViewHandle, SettingsWidget, render_body_item,
 };
-use crate::settings_view::{SettingsAction, SettingsSection};
+use crate::settings_view::{SettingsAction, SettingsSection, ToggleSettingActionPair, ToggleState};
+use crate::view_components::ToastFlavor;
 
-#[derive(Clone, Debug)]
-pub enum RulesPageAction {}
+/// Context flag present while automatic rules and subagents sync is on.
+pub const AUTO_SYNC_CONTEXT_FLAG: &str = "AgentWorkspace_AutoSync";
+/// Context flag present while rules are also written to the global CLI files.
+pub const RULES_INCLUDE_GLOBAL_CONTEXT_FLAG: &str = "AgentWorkspace_RulesIncludeGlobal";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RulesPageAction {
+    EditSource,
+    SyncNow,
+    ToggleAutoSync,
+    ToggleIncludeGlobal,
+    ToggleTarget(RulesTarget),
+}
 
 pub struct RulesPageView {
     page: PageType<Self>,
 }
 
 impl RulesPageView {
-    pub fn new(_ctx: &mut ViewContext<Self>) -> Self {
-        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
-            vec![Box::new(PageDescriptionWidget::new(
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        if ctx.has_singleton_model::<RulesSync>() {
+            let rules = RulesSync::handle(ctx);
+            rules.update(ctx, |rules, ctx| rules.start(ctx));
+            ctx.subscribe_to_model(&rules, |_, _, _, ctx| ctx.notify());
+        }
+        if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+            ctx.subscribe_to_model(&AgentWorkspaceSettings::handle(ctx), |_, _, _, ctx| {
+                ctx.notify()
+            });
+        }
+
+        let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
+            Box::new(PageDescriptionWidget::new(
                 "agent workspace rules RULES.md CLAUDE.md AGENTS.md GEMINI.md sync",
-                "One RULES.md rendered into every agent CLI's user-level rules file.",
-            ))];
+                "One RULES.md rendered into every agent CLI's user-level rules file. Blocks \
+                 between `::: agent claude codex` and `:::` reach only the listed agents.",
+            )),
+            Box::new(RulesSourceWidget::default()),
+            Box::new(RulesSyncWidget::default()),
+            Box::new(AutoSyncWidget::default()),
+            Box::new(IncludeGlobalWidget::default()),
+        ];
+        widgets.extend(
+            enum_iterator::all::<RulesTarget>()
+                .map(|target| Box::new(RulesTargetWidget::new(target)) as Box<_>),
+        );
+        widgets.push(Box::new(RulesDestinationsWidget));
         Self {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Rules"))),
+        }
+    }
+
+    fn edit_source(&mut self, ctx: &mut ViewContext<Self>) {
+        match RulesSync::ensure_source() {
+            Ok(path) => ctx.emit(AgentWorkspacePageEvent::OpenFile(path)),
+            Err(err) => ctx.emit(AgentWorkspacePageEvent::ShowToast {
+                message: format!("Could not create RULES.md: {err}"),
+                flavor: ToastFlavor::Error,
+            }),
         }
     }
 }
 
 pub fn init_actions_from_parent_view<T: Action + Clone>(
-    _app: &mut AppContext,
-    _context: &ContextPredicate,
-    _builder: fn(SettingsAction) -> T,
+    app: &mut AppContext,
+    context: &ContextPredicate,
+    builder: fn(SettingsAction) -> T,
 ) {
+    ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
+        vec![
+            ToggleSettingActionPair::new(
+                "agent workspace auto sync of rules and subagents",
+                builder(SettingsAction::WorkspaceRules(
+                    RulesPageAction::ToggleAutoSync,
+                )),
+                context,
+                AUTO_SYNC_CONTEXT_FLAG,
+            ),
+            ToggleSettingActionPair::new(
+                "agent workspace global rules files",
+                builder(SettingsAction::WorkspaceRules(
+                    RulesPageAction::ToggleIncludeGlobal,
+                )),
+                context,
+                RULES_INCLUDE_GLOBAL_CONTEXT_FLAG,
+            ),
+        ],
+        app,
+    );
 }
 
 impl Entity for RulesPageView {
@@ -42,9 +123,56 @@ impl Entity for RulesPageView {
 impl TypedActionView for RulesPageView {
     type Action = RulesPageAction;
 
-    fn handle_action(&mut self, action: &Self::Action, _ctx: &mut ViewContext<Self>) {
-        match *action {}
+    fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
+        match action {
+            RulesPageAction::EditSource => self.edit_source(ctx),
+            RulesPageAction::SyncNow => {
+                RulesSync::handle(ctx).update(ctx, |rules, ctx| rules.sync_now(ctx));
+            }
+            RulesPageAction::ToggleAutoSync => {
+                AgentWorkspaceSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.auto_sync.toggle_and_save_value(ctx));
+                });
+            }
+            RulesPageAction::ToggleIncludeGlobal => {
+                AgentWorkspaceSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.rules_include_global.toggle_and_save_value(ctx));
+                });
+                sync_rules_if_automatic(ctx);
+            }
+            RulesPageAction::ToggleTarget(target) => {
+                AgentWorkspaceSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    let targets = toggled(settings.rules_targets.value(), *target);
+                    report_if_error!(settings.rules_targets.set_value(targets, ctx));
+                });
+                sync_rules_if_automatic(ctx);
+            }
+        }
+        ctx.notify();
     }
+}
+
+fn sync_rules_if_automatic(ctx: &mut ViewContext<RulesPageView>) {
+    if *AgentWorkspaceSettings::as_ref(ctx).auto_sync.value() {
+        RulesSync::handle(ctx).update(ctx, |rules, ctx| rules.sync_now(ctx));
+    }
+}
+
+/// `targets` with `target` added or removed, in declaration order.
+pub(super) fn toggled<T: PartialEq + Copy + enum_iterator::Sequence>(
+    targets: &[T],
+    target: T,
+) -> Vec<T> {
+    let enable = !targets.contains(&target);
+    enum_iterator::all::<T>()
+        .filter(|candidate| {
+            if *candidate == target {
+                enable
+            } else {
+                targets.contains(candidate)
+            }
+        })
+        .collect()
 }
 
 impl View for RulesPageView {
@@ -84,3 +212,379 @@ impl From<ViewHandle<RulesPageView>> for SettingsPageViewHandle {
         SettingsPageViewHandle::WorkspaceRules(view_handle)
     }
 }
+
+/// A secondary button that dispatches `action`.
+pub(super) fn action_button<A: Action + Clone>(
+    label: &str,
+    mouse_state: MouseStateHandle,
+    disabled: bool,
+    appearance: &Appearance,
+    action: A,
+) -> Box<dyn Element> {
+    let mut button = appearance
+        .ui_builder()
+        .button(ButtonVariant::Secondary, mouse_state)
+        .with_text_label(label.to_owned());
+    if disabled {
+        button = button.disabled();
+        return button.build().finish();
+    }
+    button
+        .build()
+        .on_click(move |ctx, _, _| ctx.dispatch_typed_action(action.clone()))
+        .finish()
+}
+
+pub(super) fn switch<A: Action + Clone>(
+    state: SwitchStateHandle,
+    checked: bool,
+    appearance: &Appearance,
+    action: A,
+) -> Box<dyn Element> {
+    appearance
+        .ui_builder()
+        .switch(state)
+        .check(checked)
+        .build()
+        .on_click(move |ctx, _, _| ctx.dispatch_typed_action(action.clone()))
+        .finish()
+}
+
+pub(super) fn secondary_text(text: String, appearance: &Appearance) -> Box<dyn Element> {
+    Text::new(text, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+        .with_color(appearance.theme().nonactive_ui_text_color().into())
+        .finish()
+}
+
+pub(super) fn sync_status_label(
+    syncing: bool,
+    synced_at: Option<String>,
+    failure: Option<&str>,
+) -> String {
+    if syncing {
+        return "Syncing…".to_owned();
+    }
+    if let Some(failure) = failure {
+        return format!("Last sync failed: {failure}");
+    }
+    match synced_at {
+        Some(at) => format!("Last synced at {at}"),
+        None => "Not synced yet".to_owned(),
+    }
+}
+
+fn source_path_label() -> String {
+    RulesSync::source_path()
+        .map(|path| display_path(&path))
+        .unwrap_or_else(|| "RULES.md".to_owned())
+}
+
+#[derive(Default)]
+struct RulesSourceWidget {
+    edit_button: MouseStateHandle,
+}
+
+impl SettingsWidget for RulesSourceWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules source RULES.md edit open editor"
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let exists = RulesSync::source_path().is_some_and(|path| path.exists());
+        render_body_item::<RulesPageAction>(
+            "Rules source".into(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            action_button(
+                if exists { "Edit" } else { "Create and edit" },
+                self.edit_button.clone(),
+                false,
+                appearance,
+                RulesPageAction::EditSource,
+            ),
+            Some(source_path_label()),
+        )
+    }
+}
+
+#[derive(Default)]
+struct RulesSyncWidget {
+    sync_button: MouseStateHandle,
+}
+
+impl SettingsWidget for RulesSyncWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules sync now status"
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let (syncing, description) = if app.has_singleton_model::<RulesSync>() {
+            let rules = RulesSync::as_ref(app);
+            let description = match rules.status() {
+                RulesSyncStatus::SourceMissing => {
+                    format!(
+                        "{} does not exist yet; create it to sync.",
+                        source_path_label()
+                    )
+                }
+                RulesSyncStatus::Synced { at } => {
+                    sync_status_label(false, Some(at.format("%H:%M:%S").to_string()), None)
+                }
+                RulesSyncStatus::Failed(message) => sync_status_label(false, None, Some(message)),
+                RulesSyncStatus::Syncing => sync_status_label(true, None, None),
+                RulesSyncStatus::NeverSynced => sync_status_label(false, None, None),
+            };
+            (rules.is_syncing(), description)
+        } else {
+            (false, sync_status_label(false, None, None))
+        };
+        render_body_item::<RulesPageAction>(
+            "Sync rules".into(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            action_button(
+                "Sync now",
+                self.sync_button.clone(),
+                syncing,
+                appearance,
+                RulesPageAction::SyncNow,
+            ),
+            Some(description),
+        )
+    }
+}
+
+#[derive(Default)]
+struct AutoSyncWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for AutoSyncWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace sync automatically auto rules subagents startup"
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        render_body_item::<RulesPageAction>(
+            "Sync automatically".into(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            switch(
+                self.switch_state.clone(),
+                *AgentWorkspaceSettings::as_ref(app).auto_sync.value(),
+                appearance,
+                RulesPageAction::ToggleAutoSync,
+            ),
+            Some(
+                "Re-sync rules and subagents when their sources change, when an account is added \
+                 and at startup."
+                    .to_owned(),
+            ),
+        )
+    }
+}
+
+#[derive(Default)]
+struct IncludeGlobalWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for IncludeGlobalWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules global files ~/.claude ~/.codex opencode gemini"
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        render_body_item::<RulesPageAction>(
+            "Also write global files".into(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            switch(
+                self.switch_state.clone(),
+                *AgentWorkspaceSettings::as_ref(app)
+                    .rules_include_global
+                    .value(),
+                appearance,
+                RulesPageAction::ToggleIncludeGlobal,
+            ),
+            Some(
+                "Write ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.config/opencode/AGENTS.md and \
+                 ~/.gemini/GEMINI.md besides each account's files."
+                    .to_owned(),
+            ),
+        )
+    }
+}
+
+struct RulesTargetWidget {
+    target: RulesTarget,
+    switch_state: SwitchStateHandle,
+}
+
+impl RulesTargetWidget {
+    fn new(target: RulesTarget) -> Self {
+        Self {
+            target,
+            switch_state: SwitchStateHandle::default(),
+        }
+    }
+}
+
+impl SettingsWidget for RulesTargetWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        match self.target {
+            RulesTarget::Claude => "agent workspace rules destination claude code CLAUDE.md",
+            RulesTarget::Codex => "agent workspace rules destination codex AGENTS.md",
+            RulesTarget::OpenCode => "agent workspace rules destination opencode AGENTS.md",
+            RulesTarget::Gemini => "agent workspace rules destination gemini antigravity GEMINI.md",
+        }
+    }
+
+    fn widget_id(&self) -> &'static str {
+        match self.target {
+            RulesTarget::Claude => "agent_workspace_rules_target_claude",
+            RulesTarget::Codex => "agent_workspace_rules_target_codex",
+            RulesTarget::OpenCode => "agent_workspace_rules_target_opencode",
+            RulesTarget::Gemini => "agent_workspace_rules_target_gemini",
+        }
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let enabled = AgentWorkspaceSettings::as_ref(app)
+            .rules_targets
+            .value()
+            .contains(&self.target);
+        render_body_item::<RulesPageAction>(
+            format!("Write rules for {}", rules_target_label(self.target)),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            switch(
+                self.switch_state.clone(),
+                enabled,
+                appearance,
+                RulesPageAction::ToggleTarget(self.target),
+            ),
+            None,
+        )
+    }
+}
+
+struct RulesDestinationsWidget;
+
+impl SettingsWidget for RulesDestinationsWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules destinations status last result backup"
+    }
+
+    fn render(
+        &self,
+        _view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let mut column = Flex::column();
+        let rows: Vec<(String, PathBuf, String)> = if app.has_singleton_model::<RulesSync>()
+            && !RulesSync::as_ref(app).results().is_empty()
+        {
+            RulesSync::as_ref(app)
+                .results()
+                .iter()
+                .map(|result| {
+                    let mut status = result.outcome.summary();
+                    for warning in &result.warnings {
+                        status.push_str(&format!(" ({warning})"));
+                    }
+                    (
+                        format!("{} · {}", result.agent.display_name(), result.scope),
+                        result.path.clone(),
+                        status,
+                    )
+                })
+                .collect()
+        } else {
+            RulesSync::destinations(app)
+                .into_iter()
+                .map(|destination| {
+                    (
+                        format!(
+                            "{} · {}",
+                            destination.agent.display_name(),
+                            destination.scope.label()
+                        ),
+                        destination.path,
+                        TargetOutcome::Skipped("not synced yet".to_owned()).summary(),
+                    )
+                })
+                .collect()
+        };
+        if rows.is_empty() {
+            column.add_child(secondary_text(
+                "No destinations: add an account or turn on global files.".to_owned(),
+                appearance,
+            ));
+        }
+        for (label, path, status) in rows {
+            column.add_child(render_body_item::<RulesPageAction>(
+                label,
+                None,
+                LocalOnlyIconState::Hidden,
+                ToggleState::Enabled,
+                appearance,
+                secondary_text(status, appearance),
+                Some(display_path(&path)),
+            ));
+        }
+        column.finish()
+    }
+}
+
+#[cfg(test)]
+#[path = "rules_page_tests.rs"]
+mod tests;
