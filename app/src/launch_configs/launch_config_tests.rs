@@ -122,6 +122,7 @@ fn test_config_from_snapshot_flattens_single_pane() {
             commands: vec![],
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         },
     )
 }
@@ -195,6 +196,7 @@ fn test_config_from_snapshot_filters_panes() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     is_focused: Some(false),
@@ -202,6 +204,7 @@ fn test_config_from_snapshot_filters_panes() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ]
         }
@@ -258,6 +261,7 @@ windows:
             is_focused: None,
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         }
     );
 }
@@ -295,6 +299,7 @@ windows:
                     is_focused: Some(false),
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     cwd: PathBuf::from("/tmp/right"),
@@ -304,6 +309,7 @@ windows:
                     is_focused: Some(true),
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ],
         }
@@ -343,6 +349,7 @@ windows:
                     is_focused: None,
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     cwd: PathBuf::from("/tmp/right"),
@@ -350,6 +357,7 @@ windows:
                     is_focused: None,
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ],
         }
@@ -685,6 +693,7 @@ fn tab_in_group(group: Option<usize>) -> TabTemplate {
             is_focused: None,
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         },
         commands: vec![],
         color: None,

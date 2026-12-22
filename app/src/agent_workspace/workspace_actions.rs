@@ -1,0 +1,24 @@
+use warpui::ViewContext;
+
+use super::{brains, new_tab};
+use crate::workspace::Workspace;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentWorkspaceAction {
+    NewTab(new_tab::LaunchSpec),
+    Brains(brains::BrainsTabAction),
+}
+
+pub fn handle(
+    workspace: &mut Workspace,
+    action: &AgentWorkspaceAction,
+    ctx: &mut ViewContext<Workspace>,
+) {
+    if !super::is_enabled() {
+        return;
+    }
+    match action {
+        AgentWorkspaceAction::NewTab(spec) => new_tab::handle(workspace, spec, ctx),
+        AgentWorkspaceAction::Brains(action) => brains::handle_tab_action(workspace, action, ctx),
+    }
+}

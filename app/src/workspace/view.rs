@@ -550,7 +550,7 @@ use crate::workspaces::user_workspaces::{ResolvedTeamScope, UserWorkspaces};
 use crate::workspaces::workspace::AdminEnablementSetting;
 use crate::{
     AgentNotificationsModel, BlocklistAIHistoryModel, GlobalResourceHandles, TelemetryEvent,
-    autoupdate, send_telemetry_from_ctx, settings,
+    agent_workspace, autoupdate, send_telemetry_from_ctx, settings,
 };
 
 /// The padding that should be applied to the workspace as a whole.
@@ -7039,6 +7039,10 @@ impl Workspace {
             }
         }
 
+        if agent_workspace::is_enabled() {
+            menu_items.extend(agent_workspace::new_tab::menu_items(ctx));
+        }
+
         // 3. Cloud Agent (if flags enabled)
         if is_any_ai_enabled
             && FeatureFlag::AgentView.is_enabled()
@@ -7233,7 +7237,7 @@ impl Workspace {
         self.open_tab_configs_menu(anchor, TabConfigsMenuOpenSource::Pointer, ctx);
     }
 
-    fn toggle_tab_configs_menu(&mut self, ctx: &mut ViewContext<Self>) {
+    pub(crate) fn toggle_tab_configs_menu(&mut self, ctx: &mut ViewContext<Self>) {
         let use_vertical_tabs =
             FeatureFlag::VerticalTabs.is_enabled() && *TabSettings::as_ref(ctx).use_vertical_tabs;
         if self.show_new_session_dropdown_menu.is_some() {
@@ -7376,6 +7380,30 @@ impl Workspace {
             self.current_workspace_state.is_tab_config_params_modal_open = true;
             ctx.notify();
         }
+    }
+
+    /// Opens an agent workspace source file (rules, subagents) in the user's configured editor.
+    #[cfg(feature = "local_fs")]
+    fn open_agent_workspace_file(&mut self, path: &Path, ctx: &mut ViewContext<Self>) {
+        let settings = EditorSettings::as_ref(ctx);
+        let target = resolve_file_target_with_editor_choice(
+            path,
+            *settings.open_code_panels_file_editor,
+            *settings.prefer_markdown_viewer,
+            *settings.open_file_layout,
+            None,
+        );
+        self.open_file_with_target(
+            path.to_path_buf(),
+            target,
+            None,
+            CodeSource::Link {
+                path: path.to_path_buf(),
+                range_start: None,
+                range_end: None,
+            },
+            ctx,
+        );
     }
 
     /// Writes the default tab config template to an unused path in `~/.warp/tab_configs/`
@@ -15495,6 +15523,12 @@ impl Workspace {
             SettingsViewEvent::OpenCustomRouterFile(path) => {
                 #[cfg(feature = "local_fs")]
                 self.open_custom_router_file(path, ctx);
+                #[cfg(not(feature = "local_fs"))]
+                let _ = path;
+            }
+            SettingsViewEvent::OpenAgentWorkspaceFile(path) => {
+                #[cfg(feature = "local_fs")]
+                self.open_agent_workspace_file(path, ctx);
                 #[cfg(not(feature = "local_fs"))]
                 let _ = path;
             }
@@ -24374,6 +24408,9 @@ impl TypedActionView for Workspace {
                     DefaultSessionMode::DockerSandbox => {
                         self.add_docker_sandbox_tab(ctx);
                     }
+                    DefaultSessionMode::Chooser => {
+                        agent_workspace::new_tab::open_chooser(self, ctx)
+                    }
                     // Terminal and Agent are handled by the existing path
                     // (add_terminal_tab applies DefaultSessionMode::Agent internally).
                     DefaultSessionMode::Terminal | DefaultSessionMode::Agent => {
@@ -24400,6 +24437,7 @@ impl TypedActionView for Workspace {
             AddAmbientAgentTab => self.add_ambient_agent_tab(ctx),
             AddAgentTab => self.add_terminal_tab_with_new_agent_view(ctx),
             AddDockerSandboxTab => self.add_docker_sandbox_tab(ctx),
+            AgentWorkspace(action) => agent_workspace::workspace_actions::handle(self, action, ctx),
             StartAgentOnboardingTutorial(tutorial) => {
                 self.start_agent_onboarding_tutorial(tutorial.clone(), ctx)
             }

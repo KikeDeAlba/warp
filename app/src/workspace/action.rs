@@ -18,6 +18,7 @@ use super::tab_settings::{
     VerticalTabsTabItemMode, VerticalTabsViewMode,
 };
 use super::view::{OnboardingTutorial, WorkspaceBanner};
+use crate::agent_workspace::workspace_actions::AgentWorkspaceAction;
 use crate::ai::agent::AIAgentExchangeId;
 use crate::ai::agent::api::ServerConversationToken;
 #[cfg(not(target_family = "wasm"))]
@@ -884,6 +885,7 @@ pub enum WorkspaceAction {
     BrowseTeams,
     /// Shows (toggles) the team-switcher dropdown menu in the title bar.
     ShowTeamSwitcherMenu,
+    AgentWorkspace(AgentWorkspaceAction),
 }
 
 impl From<&WorkspaceAction> for LoginGatedFeature {
@@ -991,6 +993,7 @@ impl WorkspaceAction {
             | AddAgentTab
             | AddAmbientAgentTab
             | AddDockerSandboxTab
+            | AgentWorkspace(_)
             | AddWindow
             | AddWindowWithShell { .. }
             | CloseWindow

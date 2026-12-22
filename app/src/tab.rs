@@ -27,7 +27,7 @@ use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::ui_components::text_input::TextInput;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity, ViewHandle};
 
-use crate::BlocklistAIHistoryModel;
+use crate::agent_workspace::ids::SessionId;
 use crate::ai::agent::conversation::ConversationStatus;
 use crate::ai::conversation_status_ui::{STATUS_ELEMENT_PADDING, render_status_element};
 use crate::appearance::Appearance;
@@ -59,6 +59,7 @@ use crate::workspace::tab_settings::{
 use crate::workspace::{
     PaneViewLocator, TabBarDropTargetData, TabBarLocation, TabContextMenuAnchor, WorkspaceAction,
 };
+use crate::{BlocklistAIHistoryModel, agent_workspace};
 
 pub const TAB_BAR_BORDER_HEIGHT: f32 = 1.0;
 pub(crate) const TAB_INDICATOR_HEIGHT: f32 = 14.0;
@@ -459,6 +460,7 @@ impl TabData {
             self.session_sharing_menu_items(index, ctx),
             self.copy_metadata_menu_items(pane_name_target, ctx),
             self.modify_tab_menu_items(index, can_move_left, can_move_right, pane_name_target, ctx),
+            self.agent_workspace_menu_items(ctx),
             self.close_tab_menu_items(index, tabs_len, ctx),
             Self::save_config_menu_items(index),
             self.color_option_menu_items(index, terminal_colors),
@@ -732,6 +734,18 @@ impl TabData {
             );
         }
         menu_items
+    }
+
+    fn agent_workspace_menu_items(&self, ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
+        if !agent_workspace::is_enabled() {
+            return vec![];
+        }
+        let session = self
+            .pane_group
+            .as_ref(ctx)
+            .active_session_uuid(ctx)
+            .and_then(|uuid| SessionId::from_pane_uuid(&uuid));
+        agent_workspace::brains::tab_menu_items(session, ctx)
     }
 
     fn pane_name_menu_items(

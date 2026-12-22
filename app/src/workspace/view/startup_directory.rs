@@ -45,7 +45,7 @@ impl Workspace {
     /// Returns Some(path) if inheriting the initial directory from an active
     /// session or using the user's custom path setting,
     /// and None if the default startup directory (the user's home directory) should be used.
-    pub(super) fn get_new_tab_startup_directory(
+    pub(crate) fn get_new_tab_startup_directory(
         &mut self,
         new_session_source: NewSessionSource,
         previous_session_window_id: Option<WindowId>,
