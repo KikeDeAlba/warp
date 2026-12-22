@@ -1,3 +1,9 @@
+use std::collections::BTreeMap;
+
+use uuid::Uuid;
+use warp_core::features::FeatureFlag;
+use warpui::App;
+
 use super::*;
 use crate::agent_workspace::ids::BuiltinAgent;
 
@@ -67,6 +73,7 @@ fn snapshot_json_round_trip() {
         account: Some(AccountName::new("acme").unwrap()),
         agent: Some(AgentId::Custom("globex-bot".to_owned())),
         brains: vec![brain("acme"), brain("globex")],
+        extra_env: BTreeMap::new(),
     };
 
     let json = snapshot.to_json().unwrap();
@@ -118,4 +125,76 @@ fn restore_with_invalid_file_or_snapshot_has_no_brains() {
         restored_binding(Some("not json"), SessionFileRead::Missing),
         PaneBinding::default()
     );
+}
+
+#[test]
+fn extra_env_round_trips_through_the_snapshot() {
+    let binding = PaneBinding {
+        account: None,
+        agent: Some(AgentId::Custom("globex-bot".to_owned())),
+        brains: Vec::new(),
+        extra_env: BTreeMap::from([("GLOBEX_MODE".to_owned(), "fast".to_owned())]),
+    };
+    let json = PaneWorkspaceSnapshot::from_binding(&binding)
+        .to_json()
+        .unwrap();
+    assert!(json.contains(r#""extra_env":{"GLOBEX_MODE":"fast"}"#));
+    assert_eq!(
+        restored_binding(Some(&json), SessionFileRead::Missing),
+        binding
+    );
+}
+
+#[test]
+fn flag_off_keeps_the_restored_snapshot_instead_of_null() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(false);
+    App::test((), |mut app| async move {
+        let pane = Uuid::from_u128(42);
+        let stored = r#"{"version":1,"account":"acme","brains":["acme"]}"#;
+        app.update(|ctx| {
+            restore_pane_binding(pane.as_bytes(), Some(stored), ctx);
+            assert_eq!(
+                pane_snapshot_json(pane.as_bytes(), ctx),
+                Some(stored.to_owned())
+            );
+            assert_eq!(
+                pane_snapshot_json(Uuid::from_u128(43).as_bytes(), ctx),
+                None
+            );
+            on_pane_closed(pane.as_bytes(), ctx);
+            assert_eq!(pane_snapshot_json(pane.as_bytes(), ctx), None);
+        });
+    });
+}
+
+#[test]
+fn live_binding_wins_over_the_restored_snapshot() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        let workspace = app.add_singleton_model(|_| AgentWorkspaceModel::new());
+        let pane = Uuid::from_u128(44);
+        preserve_restored_snapshot(pane.as_bytes(), Some(r#"{"version":1,"brains":["old"]}"#));
+        app.read(|ctx| {
+            assert_eq!(
+                pane_snapshot_json(pane.as_bytes(), ctx),
+                Some(r#"{"version":1,"brains":["old"]}"#.to_owned())
+            );
+        });
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(
+                SessionId(pane),
+                PaneBinding {
+                    brains: vec![brain("acme")],
+                    ..Default::default()
+                },
+                ctx,
+            );
+        });
+        app.read(|ctx| {
+            assert_eq!(
+                pane_snapshot_json(pane.as_bytes(), ctx),
+                Some(r#"{"version":1,"account":null,"agent":null,"brains":["acme"]}"#.to_owned())
+            );
+        });
+    });
 }

@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use warpui::{AppContext, SingletonEntity as _};
@@ -23,6 +24,9 @@ pub struct PaneWorkspaceSnapshot {
     pub agent: Option<AgentId>,
     #[serde(default)]
     pub brains: Vec<BrainName>,
+    /// Static environment of a custom agent, stored as entered by the user.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_env: BTreeMap<String, String>,
 }
 
 impl PaneWorkspaceSnapshot {
@@ -32,6 +36,7 @@ impl PaneWorkspaceSnapshot {
             account: binding.account.clone(),
             agent: binding.agent.clone(),
             brains: binding.brains.clone(),
+            extra_env: binding.extra_env.clone(),
         }
     }
 
@@ -119,14 +124,14 @@ pub fn restored_binding(stored: Option<&str>, file: SessionFileRead) -> PaneBind
         log::warn!("Ignoring an invalid brains session file of a restored pane");
     }
     let brains = restored_brains(file, snapshot.as_ref());
-    let (account, agent) = snapshot
-        .map(|snapshot| (snapshot.account, snapshot.agent))
+    let (account, agent, extra_env) = snapshot
+        .map(|snapshot| (snapshot.account, snapshot.agent, snapshot.extra_env))
         .unwrap_or_default();
     PaneBinding {
         account,
         agent,
         brains,
-        extra_env: BTreeMap::new(),
+        extra_env,
     }
 }
 
@@ -164,9 +169,44 @@ fn is_active(ctx: &AppContext) -> bool {
         && ctx.has_singleton_model::<BrainsModel>()
 }
 
+/// Snapshot column of restored panes, kept verbatim so a pane without a live binding (feature
+/// off, or not bound yet) saves the value it was restored with instead of `NULL`.
+static RESTORED_SNAPSHOTS: LazyLock<Mutex<HashMap<Vec<u8>, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn preserve_restored_snapshot(pane_uuid: &[u8], stored: Option<&str>) {
+    let Ok(mut snapshots) = RESTORED_SNAPSHOTS.lock() else {
+        return;
+    };
+    match stored {
+        Some(stored) => {
+            snapshots.insert(pane_uuid.to_vec(), stored.to_owned());
+        }
+        None => {
+            snapshots.remove(pane_uuid);
+        }
+    }
+}
+
+fn restored_snapshot(pane_uuid: &[u8]) -> Option<String> {
+    RESTORED_SNAPSHOTS
+        .lock()
+        .ok()
+        .and_then(|snapshots| snapshots.get(pane_uuid).cloned())
+}
+
+fn forget_restored_snapshot(pane_uuid: &[u8]) {
+    if let Ok(mut snapshots) = RESTORED_SNAPSHOTS.lock() {
+        snapshots.remove(pane_uuid);
+    }
+}
+
 /// Binds a pane being restored before its session is created, so its environment and brains
-/// file follow the persisted binding.
+/// file follow the persisted binding. A brains file Warp cannot read (malformed or from a newer
+/// version) is left untouched: the pane starts without brains and is flagged until the user
+/// picks brains for it.
 pub fn restore_pane_binding(pane_uuid: &[u8], stored: Option<&str>, ctx: &mut AppContext) {
+    preserve_restored_snapshot(pane_uuid, stored);
     if !is_active(ctx) {
         return;
     }
@@ -178,22 +218,31 @@ pub fn restore_pane_binding(pane_uuid: &[u8], stored: Option<&str>, ctx: &mut Ap
     };
     BrainsModel::handle(ctx).update(ctx, |model, ctx| model.start(ctx));
     let file = session_file::read(&paths.brain_session_file(session));
+    let unreadable = file == SessionFileRead::Invalid;
     let binding = restored_binding(stored, file);
+    if unreadable {
+        BrainsModel::handle(ctx).update(ctx, |model, _| model.protect_session_file(session));
+    }
     AgentWorkspaceModel::handle(ctx).update(ctx, |model, ctx| model.bind(session, binding, ctx));
 }
 
-/// Serialized binding of a pane for its snapshot, or `None` when it has none.
+/// Serialized binding of a pane for its snapshot. Without a live binding (or with the feature
+/// off) the value the pane was restored with is kept.
 pub fn pane_snapshot_json(pane_uuid: &[u8], ctx: &AppContext) -> Option<String> {
-    if !crate::agent_workspace::is_enabled() || !ctx.has_singleton_model::<AgentWorkspaceModel>() {
-        return None;
+    let live = (crate::agent_workspace::is_enabled()
+        && ctx.has_singleton_model::<AgentWorkspaceModel>())
+    .then(|| SessionId::from_pane_uuid(pane_uuid))
+    .flatten()
+    .and_then(|session| AgentWorkspaceModel::as_ref(ctx).binding(session).cloned());
+    match live {
+        Some(binding) => PaneWorkspaceSnapshot::from_binding(&binding).to_json(),
+        None => restored_snapshot(pane_uuid),
     }
-    let session = SessionId::from_pane_uuid(pane_uuid)?;
-    let binding = AgentWorkspaceModel::as_ref(ctx).binding(session)?;
-    PaneWorkspaceSnapshot::from_binding(binding).to_json()
 }
 
 /// Forgets a permanently closed pane; its brains file is deleted.
 pub fn on_pane_closed(pane_uuid: &[u8], ctx: &mut AppContext) {
+    forget_restored_snapshot(pane_uuid);
     if !is_active(ctx) {
         return;
     }

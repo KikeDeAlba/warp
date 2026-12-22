@@ -66,9 +66,18 @@ pub fn tab_indicator(session: Option<SessionId>, ctx: &AppContext) -> Option<Str
     if !crate::agent_workspace::is_enabled() || !ctx.has_singleton_model::<AgentWorkspaceModel>() {
         return None;
     }
-    let binding = AgentWorkspaceModel::as_ref(ctx).binding(session?)?;
+    let session = session?;
+    let binding = AgentWorkspaceModel::as_ref(ctx).binding(session)?;
+    if ctx.has_singleton_model::<BrainsModel>()
+        && BrainsModel::as_ref(ctx).is_session_file_protected(session)
+    {
+        return Some(UNREADABLE_BRAINS_FILE_LABEL.to_owned());
+    }
     indicator_label(&binding.brains)
 }
+
+/// Tab indicator of a pane whose brains file could not be read and was left untouched.
+pub const UNREADABLE_BRAINS_FILE_LABEL: &str = "brains file unreadable";
 
 /// Refreshes the cached brain list when it is stale, so the tab menu offers current brains.
 pub fn on_tab_menu_opened(ctx: &mut AppContext) {

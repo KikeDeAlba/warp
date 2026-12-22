@@ -405,3 +405,88 @@ fn failed_gaze_operation_leaves_open_bindings_untouched() {
         assert_eq!(gaze.calls(), vec!["brain rename acme taken --json"]);
     });
 }
+
+#[test]
+fn unreadable_brains_file_is_left_untouched_until_the_user_picks_brains() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, brains) = setup(&mut app, dir.path());
+        let path = session_file_path(dir.path(), session(1));
+        let future = r#"{"version":2,"brains":["acme"],"updated_at":"2030-01-01T00:00:00Z"}"#;
+        std::fs::write(&path, future).unwrap();
+
+        brains.update(&mut app, |model, _| model.protect_session_file(session(1)));
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(session(1), binding(&[]), ctx);
+        });
+        brains.read(&app, |model, _| model.flush_session_files());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+        app.read(|ctx| {
+            assert_eq!(
+                tab_indicator(Some(session(1)), ctx).as_deref(),
+                Some(tab_menu::UNREADABLE_BRAINS_FILE_LABEL)
+            );
+        });
+
+        app.update(|ctx| toggle_brain(session(1), &brain("acme"), ctx));
+        assert_eq!(
+            file_brains(&app, &brains, dir.path(), session(1)),
+            SessionFileRead::Valid(vec![brain("acme")])
+        );
+        app.read(|ctx| {
+            assert_eq!(
+                tab_indicator(Some(session(1)), ctx).as_deref(),
+                Some("acme")
+            )
+        });
+    });
+}
+
+#[test]
+fn closing_a_pane_with_an_unreadable_brains_file_keeps_it() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, brains) = setup(&mut app, dir.path());
+        let path = session_file_path(dir.path(), session(1));
+        std::fs::write(&path, "not json").unwrap();
+        brains.update(&mut app, |model, _| model.protect_session_file(session(1)));
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(session(1), binding(&[]), ctx);
+        });
+
+        app.update(|ctx| lifecycle::on_pane_closed(session(1).0.as_bytes(), ctx));
+
+        brains.read(&app, |model, _| model.flush_session_files());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+        brains.read(&app, |model, _| {
+            assert!(!model.is_session_file_protected(session(1)))
+        });
+    });
+}
+
+#[test]
+fn changing_brains_of_a_closed_pane_does_not_recreate_it() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, brains) = setup(&mut app, dir.path());
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(session(1), binding(&["acme"]), ctx);
+        });
+        app.update(|ctx| lifecycle::on_pane_closed(session(1).0.as_bytes(), ctx));
+
+        app.update(|ctx| toggle_brain(session(1), &brain("globex"), ctx));
+        app.update(|ctx| unload_all(session(1), ctx));
+
+        workspace.read(&app, |model, _| {
+            assert!(model.binding(session(1)).is_none())
+        });
+        assert_eq!(
+            file_brains(&app, &brains, dir.path(), session(1)),
+            SessionFileRead::Missing
+        );
+    });
+}

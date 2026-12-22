@@ -44,6 +44,9 @@ pub enum BrainsModelEvent {
 pub struct BrainsModel {
     started: bool,
     writer: Option<SessionFileWriter>,
+    /// Sessions whose existing brains file Warp could not read; it is neither rewritten nor
+    /// deleted until the user picks brains for the pane.
+    protected_files: HashSet<SessionId>,
     brains: Vec<Brain>,
     pending: Vec<PendingNote>,
     brains_refreshed_at: Option<Instant>,
@@ -82,7 +85,9 @@ impl BrainsModel {
         });
         if let Some(writer) = &self.writer {
             for (session, binding) in workspace.as_ref(ctx).iter() {
-                writer.write(*session, binding.brains.clone());
+                if !self.protected_files.contains(session) {
+                    writer.write(*session, binding.brains.clone());
+                }
             }
         }
         self.refresh_brains(ctx);
@@ -96,9 +101,14 @@ impl BrainsModel {
     ) {
         match event {
             AgentWorkspaceEvent::Bound(session) | AgentWorkspaceEvent::BrainsChanged(session) => {
-                if let (Some(writer), Some(binding)) =
-                    (&self.writer, workspace.as_ref(ctx).binding(*session))
-                {
+                if matches!(event, AgentWorkspaceEvent::BrainsChanged(_)) {
+                    self.protected_files.remove(session);
+                }
+                if let (Some(writer), Some(binding), false) = (
+                    &self.writer,
+                    workspace.as_ref(ctx).binding(*session),
+                    self.protected_files.contains(session),
+                ) {
                     writer.write(*session, binding.brains.clone());
                 }
                 if matches!(event, AgentWorkspaceEvent::Bound(_)) {
@@ -106,12 +116,24 @@ impl BrainsModel {
                 }
             }
             AgentWorkspaceEvent::Unbound(session) => {
-                if let Some(writer) = &self.writer {
+                if !self.protected_files.remove(session)
+                    && let Some(writer) = &self.writer
+                {
                     writer.delete(*session);
                 }
             }
         }
         ctx.emit(BrainsModelEvent::Changed);
+    }
+
+    /// Keeps the brains file of `session` as it is (see `protected_files`).
+    pub fn protect_session_file(&mut self, session: SessionId) {
+        self.protected_files.insert(session);
+    }
+
+    /// Whether the pane's brains file was unreadable and is left untouched.
+    pub fn is_session_file_protected(&self, session: SessionId) -> bool {
+        self.protected_files.contains(&session)
     }
 
     pub fn collect_garbage(&self, keep: HashSet<SessionId>) {
@@ -440,7 +462,9 @@ fn update_pane_brains(
     }
     BrainsModel::handle(ctx).update(ctx, |model, ctx| model.start(ctx));
     AgentWorkspaceModel::handle(ctx).update(ctx, |model, ctx| {
-        let current = model.binding_or_default(session, ctx).brains;
+        let Some(current) = model.binding(session).map(|binding| binding.brains.clone()) else {
+            return;
+        };
         model.set_brains(session, update(&current), ctx);
     });
 }
