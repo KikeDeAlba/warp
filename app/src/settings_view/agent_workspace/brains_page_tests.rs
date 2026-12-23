@@ -10,6 +10,7 @@ fn brain(notes: u64, rules: u64, pending: u64) -> Brain {
         pending,
         created_at: None,
         updated_at: None,
+        shared: false,
     }
 }
 

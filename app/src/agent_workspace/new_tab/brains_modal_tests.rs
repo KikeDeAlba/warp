@@ -13,6 +13,7 @@ fn known(name: &str) -> Brain {
         pending: 0,
         created_at: None,
         updated_at: None,
+        shared: false,
     }
 }
 

@@ -16,6 +16,8 @@ use super::session::{AgentWorkspaceEvent, AgentWorkspaceModel};
 use super::settings::{AgentWorkspaceSettings, parse_brain_list};
 
 pub mod lifecycle;
+pub mod picker;
+pub mod picker_model;
 pub mod session_file;
 pub mod tab_menu;
 

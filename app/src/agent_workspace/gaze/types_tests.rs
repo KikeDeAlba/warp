@@ -147,3 +147,13 @@ fn garbage_is_a_parse_error() {
         parse_envelope(br#"{"ok":true,"command":"brain ls","schemaVersion":1}"#);
     assert!(matches!(missing_data, Err(GazeError::Parse(_))));
 }
+
+#[test]
+fn brain_shared_flag_defaults_to_false_and_parses_when_present() {
+    let legacy: Brain = serde_json::from_str(BRAIN).unwrap();
+    assert!(!legacy.shared);
+
+    let shared: Brain =
+        serde_json::from_str(r#"{"name":"initech","notes":3,"rules":1,"shared":true}"#).unwrap();
+    assert!(shared.shared);
+}
