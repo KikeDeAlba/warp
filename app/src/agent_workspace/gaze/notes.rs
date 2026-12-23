@@ -35,6 +35,24 @@ impl NoteEdit {
     pub fn is_empty(&self) -> bool {
         self.title.is_none() && self.body.is_none() && self.kind.is_none() && self.pinned.is_none()
     }
+
+    pub fn cleared_fields(note: &Note, title: &str, body: &str) -> Vec<&'static str> {
+        let mut cleared = Vec::new();
+        if title.trim().is_empty() && !note.title.trim().is_empty() {
+            cleared.push("title");
+        }
+        if body.trim().is_empty() && !note.body.trim().is_empty() {
+            cleared.push("body");
+        }
+        cleared
+    }
+}
+
+pub fn keep_neighbors(previous: &Note, mut edited: Note) -> Note {
+    if edited.neighbors.is_empty() {
+        edited.neighbors = previous.neighbors.clone();
+    }
+    edited
 }
 
 pub fn is_valid_note_id(id: &str) -> bool {

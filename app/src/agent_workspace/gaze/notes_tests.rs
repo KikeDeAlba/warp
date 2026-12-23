@@ -165,3 +165,34 @@ printf '{"ok":true,"command":"edit","schemaVersion":1,"data":{"id":"n_1","projec
     .unwrap();
     assert_eq!(edited.body, "Thursdays are frozen");
 }
+
+#[test]
+fn clearing_title_or_body_is_reported() {
+    let note = note();
+    assert!(NoteEdit::cleared_fields(&note, &note.title, &note.body).is_empty());
+    assert_eq!(
+        NoteEdit::cleared_fields(&note, "  ", &note.body),
+        vec!["title"]
+    );
+    assert_eq!(
+        NoteEdit::cleared_fields(&note, "", "\n"),
+        vec!["title", "body"]
+    );
+}
+
+#[test]
+fn edited_note_keeps_previous_neighbors_when_none_come_back() {
+    let mut previous = note();
+    previous.neighbors = vec![crate::agent_workspace::gaze::types::NoteNeighbor {
+        id: "n_demo0002".to_owned(),
+        title: "Acme deploy".to_owned(),
+        kind: "fact".to_owned(),
+        edge_kind: "related".to_owned(),
+    }];
+    let mut edited = previous.clone();
+    edited.neighbors.clear();
+    edited.title = "Renamed".to_owned();
+    let merged = keep_neighbors(&previous, edited);
+    assert_eq!(merged.neighbors, previous.neighbors);
+    assert_eq!(merged.title, "Renamed");
+}

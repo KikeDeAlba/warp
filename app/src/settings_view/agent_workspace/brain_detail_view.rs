@@ -463,10 +463,10 @@ impl BrainDetailView {
             .buffer_text(ctx)
             .trim()
             .to_owned();
+        self.search_generation += 1;
         if query == self.applied_query {
             return;
         }
-        self.search_generation += 1;
         let generation = self.search_generation;
         ctx.spawn(Timer::after(SEARCH_DEBOUNCE), move |me, _, ctx| {
             if me.search_generation != generation {
@@ -583,6 +583,18 @@ impl BrainDetailView {
         };
         let title = self.title_editor.as_ref(ctx).buffer_text(ctx);
         let body = self.body_editor.as_ref(ctx).buffer_text(ctx);
+        let cleared = NoteEdit::cleared_fields(&note, &title, &body);
+        if !cleared.is_empty() {
+            self.toast(
+                format!(
+                    "The note's {} cannot be empty; restore it or cancel the edit",
+                    cleared.join(" and ")
+                ),
+                ToastFlavor::Error,
+                ctx,
+            );
+            return;
+        }
         let edit = NoteEdit::diff(&note, &title, &self.edit_kind, self.edit_pinned, &body);
         if edit.is_empty() {
             self.panel_mode = PanelMode::View;
@@ -595,6 +607,7 @@ impl BrainDetailView {
             me.busy = false;
             match result {
                 Ok(edited) => {
+                    let edited = notes::keep_neighbors(&note, edited);
                     if let Some(row) = me.notes.iter_mut().find(|row| row.id == edited.id) {
                         row.title = edited.title.clone();
                         row.kind = edited.kind.clone();
