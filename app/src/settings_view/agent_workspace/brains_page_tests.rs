@@ -51,6 +51,40 @@ fn pending_source_joins_agent_and_cwd() {
     );
 }
 
+fn named(name: &str, title: Option<&str>) -> Brain {
+    Brain {
+        name: name.to_owned(),
+        title: title.map(str::to_owned),
+        ..brain(0, 0, 0)
+    }
+}
+
+#[test]
+fn filter_matches_name_and_title_words_without_case() {
+    let brains = vec![
+        named("acme-api", Some("Acme Payments API")),
+        named("globex", Some("Globex Corp")),
+        named("initech", None),
+    ];
+    let names = |query: &str| -> Vec<String> {
+        filter_brains(&brains, query)
+            .into_iter()
+            .map(|brain| brain.name.clone())
+            .collect()
+    };
+    assert_eq!(names(""), vec!["acme-api", "globex", "initech"]);
+    assert_eq!(names("  "), vec!["acme-api", "globex", "initech"]);
+    assert_eq!(names("PAY api"), vec!["acme-api"]);
+    assert_eq!(names("corp"), vec!["globex"]);
+    assert_eq!(names("tech"), vec!["initech"]);
+    assert!(names("umbrella").is_empty());
+}
+
+#[test]
+fn count_label_reads_n_of_m() {
+    assert_eq!(count_label(3, 40), "3 of 40");
+}
+
 #[test]
 fn pending_source_is_empty_without_details() {
     assert_eq!(

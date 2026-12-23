@@ -1,14 +1,17 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use settings::Setting as _;
 use warp_errors::report_if_error;
 use warpui::elements::{
-    Border, Container, CrossAxisAlignment, Element, Flex, MouseStateHandle, ParentElement, Text,
-    Wrap,
+    Border, Container, CrossAxisAlignment, Element, Expanded, Flex, Hoverable, MouseStateHandle,
+    ParentElement, Text, Wrap,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
+use warpui::platform::Cursor;
 use warpui::prelude::ChildView;
+use warpui::r#async::Timer;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::{
@@ -16,12 +19,14 @@ use warpui::{
 };
 
 use super::AgentWorkspacePageEvent;
+use super::brain_detail_view::{BrainDetailEvent, BrainDetailView};
 use super::brain_merge_modal::{BrainPickerEvent, BrainPickerModal, BrainPickerPurpose};
 use super::brain_name_modal::{BrainNameModal, BrainNameModalEvent, BrainNameMode};
 use crate::agent_workspace;
-use crate::agent_workspace::brains::{BrainsModel, BrainsModelEvent};
-use crate::agent_workspace::gaze::GazeAvailability;
-use crate::agent_workspace::gaze::types::{Brain, PendingNote};
+use crate::agent_workspace::brains::{BrainsModel, BrainsModelEvent, error_message};
+use crate::agent_workspace::gaze::status::{self as gaze_status, is_status_unsupported};
+use crate::agent_workspace::gaze::types::{Brain, GazeStatus, PendingNote};
+use crate::agent_workspace::gaze::{GazeAvailability, GazeClient};
 use crate::agent_workspace::ids::BrainName;
 use crate::agent_workspace::session::AgentWorkspaceModel;
 use crate::agent_workspace::settings::{AgentWorkspaceSettings, parse_brain_list};
@@ -36,16 +41,16 @@ use crate::view_components::ToastFlavor;
 
 const PAGE_TITLE: &str = "Brains";
 const ROW_SPACING: f32 = 10.;
+const COMPACT_ROW_PADDING: f32 = 6.;
+const STATUS_RELOAD_DELAY: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Debug)]
 pub enum BrainsPageAction {
     Refresh,
     OpenCreate,
-    OpenRename(BrainName),
-    OpenMerge(BrainName),
-    RequestDelete(BrainName),
-    CancelDelete,
-    ConfirmDelete { brain: BrainName, force: bool },
+    OpenBrain(BrainName),
+    RefreshStatus,
+    RestartDaemon,
     ToggleDefault(BrainName),
     OpenAssign(String),
     Discard(String),
@@ -58,17 +63,19 @@ enum InlineForm {
     Picker,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingDelete {
-    brain: BrainName,
-    force_offered: bool,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum StatusState {
+    #[default]
+    Unknown,
+    Loading,
+    Loaded(GazeStatus),
+    Unsupported,
+    Failed(String),
 }
 
 #[derive(Default)]
 struct BrainRowState {
-    rename: MouseStateHandle,
-    merge: MouseStateHandle,
-    delete: MouseStateHandle,
+    open: MouseStateHandle,
     default_checkbox: MouseStateHandle,
 }
 
@@ -82,17 +89,21 @@ pub struct BrainsPageView {
     page: PageType<Self>,
     name_modal: ViewHandle<BrainNameModal>,
     picker: ViewHandle<BrainPickerModal>,
+    detail: ViewHandle<BrainDetailView>,
+    detail_open: bool,
+    follow_brain: Option<BrainName>,
+    search_editor: ViewHandle<EditorView>,
+    status: StatusState,
+    restarting: bool,
+    status_refresh_button: MouseStateHandle,
+    restart_button: MouseStateHandle,
     form: Option<InlineForm>,
-    pending_delete: Option<PendingDelete>,
     brain_rows: HashMap<String, BrainRowState>,
     pending_rows: HashMap<String, PendingRowState>,
     gaze_path_editor: ViewHandle<EditorView>,
     save_gaze_path_button: MouseStateHandle,
     create_button: MouseStateHandle,
     refresh_button: MouseStateHandle,
-    delete_cancel_button: MouseStateHandle,
-    delete_confirm_button: MouseStateHandle,
-    delete_force_button: MouseStateHandle,
 }
 
 impl BrainsPageView {
@@ -102,6 +113,7 @@ impl BrainsPageView {
             Box::new(BrainListWidget),
             Box::new(DefaultBrainsWidget),
             Box::new(PendingNotesWidget),
+            Box::new(GazeDaemonWidget),
         ];
 
         let name_modal = ctx.add_typed_action_view(BrainNameModal::new);
@@ -111,6 +123,32 @@ impl BrainsPageView {
         let picker = ctx.add_typed_action_view(BrainPickerModal::new);
         ctx.subscribe_to_view(&picker, |me, _, event, ctx| {
             me.handle_picker_event(event, ctx);
+        });
+
+        let detail = ctx.add_typed_action_view(BrainDetailView::new);
+        ctx.subscribe_to_view(&detail, |me, _, event, ctx| {
+            me.handle_detail_event(event, ctx);
+        });
+
+        let search_editor = ctx.add_typed_action_view(|ctx| {
+            let appearance = Appearance::as_ref(ctx);
+            let options = SingleLineEditorOptions {
+                text: TextOptions {
+                    font_size_override: Some(appearance.ui_font_size()),
+                    font_family_override: Some(appearance.ui_font_family()),
+                    text_colors_override: Some(editor_text_colors(appearance)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut editor = EditorView::single_line(options, ctx);
+            editor.set_placeholder_text("Search brains", ctx);
+            editor
+        });
+        ctx.subscribe_to_view(&search_editor, |me, _, event, ctx| match event {
+            EditorEvent::Edited(_) => ctx.notify(),
+            EditorEvent::Enter => me.open_single_match(ctx),
+            _ => {}
         });
 
         let gaze_path_editor = ctx.add_typed_action_view(|ctx| {
@@ -156,17 +194,21 @@ impl BrainsPageView {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new(PAGE_TITLE))),
             name_modal,
             picker,
+            detail,
+            detail_open: false,
+            follow_brain: None,
+            search_editor,
+            status: StatusState::Unknown,
+            restarting: false,
+            status_refresh_button: MouseStateHandle::default(),
+            restart_button: MouseStateHandle::default(),
             form: None,
-            pending_delete: None,
             brain_rows: HashMap::new(),
             pending_rows: HashMap::new(),
             gaze_path_editor,
             save_gaze_path_button: MouseStateHandle::default(),
             create_button: MouseStateHandle::default(),
             refresh_button: MouseStateHandle::default(),
-            delete_cancel_button: MouseStateHandle::default(),
-            delete_confirm_button: MouseStateHandle::default(),
-            delete_force_button: MouseStateHandle::default(),
         };
         view.sync_row_states(ctx);
         view
@@ -177,20 +219,147 @@ impl BrainsPageView {
             BrainsModelEvent::Changed => {}
             BrainsModelEvent::OperationSucceeded(message) => {
                 self.form = None;
-                self.pending_delete = None;
                 self.show_toast(message.clone(), ToastFlavor::Success, ctx);
             }
             BrainsModelEvent::OperationFailed(message) => {
+                self.follow_brain = None;
                 self.show_toast(message.clone(), ToastFlavor::Error, ctx);
             }
             BrainsModelEvent::RemovalNeedsForce(brain) => {
-                self.pending_delete = Some(PendingDelete {
-                    brain: brain.clone(),
-                    force_offered: true,
+                let brain = brain.clone();
+                self.detail.update(ctx, |detail, ctx| {
+                    if detail.brain() == Some(&brain) {
+                        detail.offer_force_delete(ctx);
+                    }
                 });
             }
         }
         self.sync_row_states(ctx);
+        self.sync_detail(ctx);
+        ctx.notify();
+    }
+
+    fn handle_detail_event(&mut self, event: &BrainDetailEvent, ctx: &mut ViewContext<Self>) {
+        match event {
+            BrainDetailEvent::Back => self.close_detail(ctx),
+            BrainDetailEvent::Rename(brain) => {
+                self.form = Some(InlineForm::Name);
+                let mode = BrainNameMode::Rename {
+                    from: brain.clone(),
+                };
+                self.name_modal
+                    .update(ctx, |modal, ctx| modal.open(mode, ctx));
+            }
+            BrainDetailEvent::Merge(brain) => {
+                self.form = Some(InlineForm::Picker);
+                let known = Self::known_brains(ctx);
+                let purpose = BrainPickerPurpose::Merge {
+                    from: brain.clone(),
+                };
+                self.picker
+                    .update(ctx, |picker, ctx| picker.open(purpose, &known, &[], ctx));
+            }
+            BrainDetailEvent::Changed => {
+                self.update_brains(ctx, |model, ctx| model.refresh_brains(ctx));
+            }
+            BrainDetailEvent::ShowToast { message, flavor } => {
+                self.show_toast(message.clone(), *flavor, ctx);
+            }
+        }
+        ctx.notify();
+    }
+
+    fn open_detail(&mut self, brain: BrainName, ctx: &mut ViewContext<Self>) {
+        self.form = None;
+        self.follow_brain = None;
+        self.detail_open = true;
+        self.detail.update(ctx, |detail, ctx| detail.open(brain, ctx));
+        self.update_brains(ctx, |model, ctx| model.refresh_pending(ctx));
+        ctx.notify();
+    }
+
+    fn close_detail(&mut self, ctx: &mut ViewContext<Self>) {
+        self.form = None;
+        self.follow_brain = None;
+        self.detail_open = false;
+        ctx.focus(&self.search_editor);
+        ctx.notify();
+    }
+
+    fn open_single_match(&mut self, ctx: &mut ViewContext<Self>) {
+        if !ctx.has_singleton_model::<BrainsModel>() {
+            return;
+        }
+        let query = self.search_editor.as_ref(ctx).buffer_text(ctx);
+        let matches = filter_brains(BrainsModel::as_ref(ctx).brains(), &query);
+        if let [only] = matches.as_slice()
+            && let Ok(brain) = BrainName::new(only.name.as_str())
+        {
+            self.open_detail(brain, ctx);
+        }
+    }
+
+    fn sync_detail(&mut self, ctx: &mut ViewContext<Self>) {
+        if !self.detail_open || !ctx.has_singleton_model::<BrainsModel>() {
+            return;
+        }
+        let model = BrainsModel::as_ref(ctx);
+        if model.is_loading() {
+            return;
+        }
+        let exists = |name: &BrainName| model.brains().iter().any(|b| b.name == name.as_str());
+        let Some(current) = self.detail.as_ref(ctx).brain().cloned() else {
+            return;
+        };
+        if exists(&current) {
+            return;
+        }
+        match self.follow_brain.take().filter(|brain| exists(brain)) {
+            Some(brain) => self.detail.update(ctx, |detail, ctx| detail.open(brain, ctx)),
+            None => self.detail_open = false,
+        }
+    }
+
+    fn load_status(&mut self, ctx: &mut ViewContext<Self>) {
+        if !ctx.has_singleton_model::<GazeClient>() || self.status == StatusState::Loading {
+            return;
+        }
+        self.status = StatusState::Loading;
+        let client = GazeClient::as_ref(ctx).clone();
+        let future = gaze_status::gaze_status(&client, ctx);
+        ctx.spawn(future, |me, result, ctx| {
+            me.status = match result {
+                Ok(status) => StatusState::Loaded(status),
+                Err(err) if is_status_unsupported(&err) => StatusState::Unsupported,
+                Err(err) => StatusState::Failed(error_message(&err)),
+            };
+            ctx.notify();
+        });
+        ctx.notify();
+    }
+
+    fn restart_daemon(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.restarting {
+            return;
+        }
+        self.restarting = true;
+        ctx.spawn(gaze_status::restart_daemon(), |me, result, ctx| {
+            me.restarting = false;
+            match result {
+                Ok(()) => {
+                    me.show_toast(
+                        "Restarted the gaze daemon".to_owned(),
+                        ToastFlavor::Success,
+                        ctx,
+                    );
+                    ctx.spawn(Timer::after(STATUS_RELOAD_DELAY), |me, _, ctx| {
+                        me.load_status(ctx);
+                    });
+                }
+                Err(message) => me.show_toast(message, ToastFlavor::Error, ctx),
+            }
+            ctx.notify();
+        });
         ctx.notify();
     }
 
@@ -202,6 +371,9 @@ impl BrainsPageView {
         match event {
             BrainNameModalEvent::Submit { mode, name, title } => {
                 let (mode, name, title) = (mode.clone(), name.clone(), title.clone());
+                if matches!(mode, BrainNameMode::Rename { .. }) {
+                    self.follow_brain = Some(name.clone());
+                }
                 self.update_brains(ctx, move |model, ctx| match mode {
                     BrainNameMode::Create => model.create_brain(name, title, ctx),
                     BrainNameMode::Rename { from } => model.rename_brain(from, name, ctx),
@@ -218,6 +390,9 @@ impl BrainsPageView {
         match event {
             BrainPickerEvent::Picked { purpose, brain } => {
                 let (purpose, brain) = (purpose.clone(), brain.clone());
+                if matches!(purpose, BrainPickerPurpose::Merge { .. }) {
+                    self.follow_brain = Some(brain.clone());
+                }
                 self.update_brains(ctx, move |model, ctx| match purpose {
                     BrainPickerPurpose::Merge { from } => model.merge_brain(from, brain, ctx),
                     BrainPickerPurpose::Assign { pending_id, .. } => {
@@ -351,6 +526,29 @@ fn row_container(appearance: &Appearance, child: Box<dyn Element>) -> Box<dyn El
         .finish()
 }
 
+pub fn filter_brains<'a>(brains: &'a [Brain], query: &str) -> Vec<&'a Brain> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    brains
+        .iter()
+        .filter(|brain| {
+            let haystack = format!(
+                "{} {}",
+                brain.name,
+                brain.title.as_deref().unwrap_or_default()
+            )
+            .to_lowercase();
+            terms.iter().all(|term| haystack.contains(term.as_str()))
+        })
+        .collect()
+}
+
+pub fn count_label(shown: usize, total: usize) -> String {
+    format!("{shown} of {total}")
+}
+
 /// Counts shown under a brain's name.
 pub fn brain_summary(brain: &Brain, tabs: usize) -> String {
     let plural = |count: u64, word: &str| {
@@ -459,98 +657,33 @@ impl BrainListWidget {
         } else {
             0
         };
-
-        let mut title_row = Flex::row()
+        let mut row = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(8.)
             .with_child(strong_text(appearance, brain.name.clone()));
         if let Some(title) = brain.title.as_ref().filter(|title| **title != brain.name) {
-            title_row.add_child(secondary_text(appearance, title.clone()));
+            row.add_child(secondary_text(appearance, title.clone()));
         }
-
-        let mut column = Flex::column()
-            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .with_spacing(6.)
-            .with_child(title_row.finish())
-            .with_child(secondary_text(appearance, brain_summary(brain, tabs)));
-
-        match view
-            .pending_delete
-            .as_ref()
-            .filter(|pending| pending.brain == name)
-        {
-            Some(pending) => {
-                let offer_force = pending.force_offered || brain.notes > 0 || brain.rules > 0;
-                let prompt = if offer_force {
-                    format!(
-                        "Delete {name}? It has {} notes and {} rules; \"Delete with notes\" removes them too.",
-                        brain.notes, brain.rules
-                    )
-                } else {
-                    format!("Delete {name}?")
-                };
-                let mut buttons = Flex::row().with_spacing(8.).with_child(render_button(
-                    appearance,
-                    "Cancel",
-                    ButtonVariant::Secondary,
-                    view.delete_cancel_button.clone(),
-                    Some(BrainsPageAction::CancelDelete),
-                ));
-                if offer_force {
-                    buttons.add_child(render_button(
-                        appearance,
-                        "Delete with notes",
-                        ButtonVariant::Error,
-                        view.delete_force_button.clone(),
-                        Some(BrainsPageAction::ConfirmDelete {
-                            brain: name.clone(),
-                            force: true,
-                        }),
-                    ));
-                } else {
-                    buttons.add_child(render_button(
-                        appearance,
-                        "Delete",
-                        ButtonVariant::Error,
-                        view.delete_confirm_button.clone(),
-                        Some(BrainsPageAction::ConfirmDelete {
-                            brain: name.clone(),
-                            force: false,
-                        }),
-                    ));
+        row.add_child(secondary_text(appearance, brain_summary(brain, tabs)));
+        let theme = appearance.theme();
+        let row = row.finish();
+        Some(
+            Hoverable::new(state.open.clone(), move |hover| {
+                let mut container = Container::new(row)
+                    .with_horizontal_padding(8.)
+                    .with_vertical_padding(COMPACT_ROW_PADDING)
+                    .with_border(Border::bottom(1.).with_border_fill(theme.outline()));
+                if hover.is_hovered() {
+                    container = container.with_background(theme.surface_2());
                 }
-                column.add_child(body_text(appearance, prompt));
-                column.add_child(buttons.finish());
-            }
-            None => {
-                column.add_child(
-                    Flex::row()
-                        .with_spacing(8.)
-                        .with_child(render_button(
-                            appearance,
-                            "Rename",
-                            ButtonVariant::Secondary,
-                            state.rename.clone(),
-                            Some(BrainsPageAction::OpenRename(name.clone())),
-                        ))
-                        .with_child(render_button(
-                            appearance,
-                            "Merge into…",
-                            ButtonVariant::Secondary,
-                            state.merge.clone(),
-                            Some(BrainsPageAction::OpenMerge(name.clone())),
-                        ))
-                        .with_child(render_button(
-                            appearance,
-                            "Delete",
-                            ButtonVariant::Secondary,
-                            state.delete.clone(),
-                            Some(BrainsPageAction::RequestDelete(name)),
-                        ))
-                        .finish(),
-                );
-            }
-        }
-        Some(row_container(appearance, column.finish()))
+                container.finish()
+            })
+            .with_cursor(Cursor::PointingHand)
+            .on_click(move |ctx, _, _| {
+                ctx.dispatch_typed_action(BrainsPageAction::OpenBrain(name.clone()))
+            })
+            .finish(),
+        )
     }
 }
 
@@ -558,7 +691,7 @@ impl SettingsWidget for BrainListWidget {
     type View = BrainsPageView;
 
     fn search_terms(&self) -> &str {
-        "brains brain gaze memory create rename merge delete notes rules tabs"
+        "brains brain gaze memory create rename merge delete notes rules tabs search edit move"
     }
 
     fn render(
@@ -568,23 +701,56 @@ impl SettingsWidget for BrainListWidget {
         app: &AppContext,
     ) -> Box<dyn Element> {
         let mut column = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
-        column.add_child(
-            Container::new(secondary_text(
-                appearance,
-                "Brains are loaded per tab from the tab menu. A tab with no brains loaded has no memory.",
-            ))
-            .with_margin_bottom(12.)
-            .finish(),
-        );
         if !app.has_singleton_model::<BrainsModel>() {
             return column.finish();
         }
         let model = BrainsModel::as_ref(app);
         let gaze_available = !is_gaze_unavailable(app);
 
+        match view.form {
+            Some(InlineForm::Name) => column.add_child(ChildView::new(&view.name_modal).finish()),
+            Some(InlineForm::Picker) => column.add_child(ChildView::new(&view.picker).finish()),
+            None => {}
+        }
+
+        if view.detail_open {
+            column.add_child(ChildView::new(&view.detail).finish());
+            return column.finish();
+        }
+
+        column.add_child(
+            Container::new(secondary_text(
+                appearance,
+                "Brains are loaded per tab from the tab menu. A tab with no brains loaded has no memory. Open a brain to browse and edit its notes, rules and pending notes.",
+            ))
+            .with_margin_bottom(12.)
+            .finish(),
+        );
+
+        let query = view.search_editor.as_ref(app).buffer_text(app);
+        let shown = filter_brains(model.brains(), &query);
         let mut toolbar = Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(8.)
+            .with_child(
+                Expanded::new(
+                    1.,
+                    appearance
+                        .ui_builder()
+                        .text_input(view.search_editor.clone())
+                        .with_style(UiComponentStyles {
+                            background: Some(appearance.theme().surface_2().into()),
+                            ..Default::default()
+                        })
+                        .build()
+                        .finish(),
+                )
+                .finish(),
+            )
+            .with_child(secondary_text(
+                appearance,
+                count_label(shown.len(), model.brains().len()),
+            ))
             .with_child(render_button(
                 appearance,
                 "Create brain",
@@ -604,15 +770,9 @@ impl SettingsWidget for BrainListWidget {
         }
         column.add_child(
             Container::new(toolbar.finish())
-                .with_margin_bottom(12.)
+                .with_margin_bottom(8.)
                 .finish(),
         );
-
-        match view.form {
-            Some(InlineForm::Name) => column.add_child(ChildView::new(&view.name_modal).finish()),
-            Some(InlineForm::Picker) => column.add_child(ChildView::new(&view.picker).finish()),
-            None => {}
-        }
 
         if gaze_available && let Some(error) = model.load_error() {
             column.add_child(
@@ -628,8 +788,10 @@ impl SettingsWidget for BrainListWidget {
 
         if model.brains().is_empty() && gaze_available && !model.is_loading() {
             column.add_child(secondary_text(appearance, "No brains yet."));
+        } else if shown.is_empty() && !model.brains().is_empty() {
+            column.add_child(secondary_text(appearance, "No brains match the search."));
         }
-        for brain in model.brains() {
+        for brain in shown {
             if let Some(row) = Self::render_row(view, brain, appearance, app) {
                 column.add_child(row);
             }
@@ -774,6 +936,9 @@ impl SettingsWidget for PendingNotesWidget {
         appearance: &Appearance,
         app: &AppContext,
     ) -> Box<dyn Element> {
+        if view.detail_open {
+            return Flex::column().finish();
+        }
         let mut column = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_child(render_sub_header(appearance, "Pending", None))
@@ -804,6 +969,81 @@ impl SettingsWidget for PendingNotesWidget {
     }
 }
 
+struct GazeDaemonWidget;
+
+impl SettingsWidget for GazeDaemonWidget {
+    type View = BrainsPageView;
+
+    fn search_terms(&self) -> &str {
+        "brains gaze status daemon restart version database p2p peers sync"
+    }
+
+    fn should_render(&self, app: &AppContext) -> bool {
+        !is_gaze_unavailable(app)
+    }
+
+    fn render(
+        &self,
+        view: &BrainsPageView,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let mut column = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_spacing(6.)
+            .with_child(render_sub_header(appearance, "gaze status", None));
+        match &view.status {
+            StatusState::Unknown => {}
+            StatusState::Loading => column.add_child(secondary_text(appearance, "Loading…")),
+            StatusState::Loaded(status) => {
+                for line in gaze_status::status_lines(status) {
+                    column.add_child(body_text(appearance, line));
+                }
+            }
+            StatusState::Unsupported => column.add_child(secondary_text(
+                appearance,
+                "This gaze version has no status command. Update gaze to see the daemon and P2P status here.",
+            )),
+            StatusState::Failed(message) => column.add_child(
+                Text::new(
+                    message.clone(),
+                    appearance.ui_font_family(),
+                    CONTENT_FONT_SIZE,
+                )
+                .with_color(appearance.theme().ui_error_color())
+                .finish(),
+            ),
+        }
+        column.add_child(
+            Flex::row()
+                .with_spacing(8.)
+                .with_child(render_button(
+                    appearance,
+                    "Refresh status",
+                    ButtonVariant::Secondary,
+                    view.status_refresh_button.clone(),
+                    (view.status != StatusState::Loading).then_some(BrainsPageAction::RefreshStatus),
+                ))
+                .with_child(render_button(
+                    appearance,
+                    if view.restarting {
+                        "Restarting…"
+                    } else {
+                        "Restart daemon"
+                    },
+                    ButtonVariant::Secondary,
+                    view.restart_button.clone(),
+                    (cfg!(target_os = "macos") && !view.restarting)
+                        .then_some(BrainsPageAction::RestartDaemon),
+                ))
+                .finish(),
+        );
+        Container::new(column.finish())
+            .with_margin_top(16.)
+            .finish()
+    }
+}
+
 pub fn init_actions_from_parent_view<T: Action + Clone>(
     _app: &mut AppContext,
     _context: &ContextPredicate,
@@ -828,23 +1068,9 @@ impl TypedActionView for BrainsPageView {
                 self.name_modal
                     .update(ctx, |modal, ctx| modal.open(BrainNameMode::Create, ctx));
             }
-            BrainsPageAction::OpenRename(brain) => {
-                self.form = Some(InlineForm::Name);
-                let mode = BrainNameMode::Rename {
-                    from: brain.clone(),
-                };
-                self.name_modal
-                    .update(ctx, |modal, ctx| modal.open(mode, ctx));
-            }
-            BrainsPageAction::OpenMerge(brain) => {
-                self.form = Some(InlineForm::Picker);
-                let known = Self::known_brains(ctx);
-                let purpose = BrainPickerPurpose::Merge {
-                    from: brain.clone(),
-                };
-                self.picker
-                    .update(ctx, |picker, ctx| picker.open(purpose, &known, &[], ctx));
-            }
+            BrainsPageAction::OpenBrain(brain) => self.open_detail(brain.clone(), ctx),
+            BrainsPageAction::RefreshStatus => self.load_status(ctx),
+            BrainsPageAction::RestartDaemon => self.restart_daemon(ctx),
             BrainsPageAction::OpenAssign(id) => {
                 let Some(note) = BrainsModel::as_ref(ctx)
                     .pending()
@@ -868,17 +1094,6 @@ impl TypedActionView for BrainsPageView {
                 self.picker.update(ctx, |picker, ctx| {
                     picker.open(purpose, &known, &suggested, ctx)
                 });
-            }
-            BrainsPageAction::RequestDelete(brain) => {
-                self.pending_delete = Some(PendingDelete {
-                    brain: brain.clone(),
-                    force_offered: false,
-                });
-            }
-            BrainsPageAction::CancelDelete => self.pending_delete = None,
-            BrainsPageAction::ConfirmDelete { brain, force } => {
-                let (brain, force) = (brain.clone(), *force);
-                self.update_brains(ctx, move |model, ctx| model.remove_brain(brain, force, ctx));
             }
             BrainsPageAction::ToggleDefault(brain) => {
                 let brain = brain.clone();
@@ -921,6 +1136,7 @@ impl SettingsPageMeta for BrainsPageView {
             model.start(ctx);
             model.refresh_all(ctx);
         });
+        self.load_status(ctx);
     }
 
     fn should_render(&self, _ctx: &AppContext) -> bool {

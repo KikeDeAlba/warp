@@ -14,6 +14,7 @@ use crate::view_components::ToastFlavor;
 pub mod account_name_modal;
 pub mod accounts_page;
 pub mod agents_page;
+pub mod brain_detail_view;
 pub mod brain_merge_modal;
 pub mod brain_name_modal;
 pub mod brains_page;

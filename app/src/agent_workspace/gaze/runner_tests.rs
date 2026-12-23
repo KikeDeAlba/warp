@@ -19,6 +19,7 @@ fn request(program: PathBuf, timeout: Duration) -> RunRequest {
         args: vec!["brain".to_owned(), "ls".to_owned()],
         path_env: None,
         timeout,
+        stdin: None,
     }
 }
 
@@ -124,4 +125,34 @@ fn stderr_tail_keeps_last_bytes() {
     let tail = stderr_tail(long.as_bytes());
     assert_eq!(tail.len(), STDERR_TAIL_BYTES);
     assert!(tail.ends_with("end"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stdin_reaches_gaze_and_meta_is_returned() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake_gaze(
+        dir.path(),
+        r#"name=$(cat)
+printf '{"ok":true,"command":"brain ls","schemaVersion":1,"meta":{"total":7},"data":[{"name":"%s"}]}' "$name""#,
+    );
+    let mut run = request(program, DEFAULT_TIMEOUT);
+    run.stdin = Some("globex".to_owned());
+    let (brains, meta): (Vec<Brain>, _) = warpui::r#async::block_on(run_json_parts(run)).unwrap();
+    assert_eq!(brains[0].name, "globex");
+    assert_eq!(meta.unwrap()["total"], 7);
+}
+
+#[cfg(unix)]
+#[test]
+fn stdin_stays_closed_without_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake_gaze(
+        dir.path(),
+        r#"name=$(cat)
+printf '{"ok":true,"command":"brain ls","schemaVersion":1,"data":[{"name":"x%s"}]}' "$name""#,
+    );
+    let brains: Vec<Brain> =
+        warpui::r#async::block_on(run_json(request(program, DEFAULT_TIMEOUT))).unwrap();
+    assert_eq!(brains[0].name, "x");
 }
