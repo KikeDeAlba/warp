@@ -24,8 +24,8 @@ pub mod tab_menu;
 pub use lifecycle::BrainChange;
 use session_file::SessionFileWriter;
 pub use tab_menu::{
-    BrainsTabAction, handle_tab_action, indicator_label, on_tab_menu_opened, tab_indicator,
-    tab_menu_items,
+    BRAINS_SUBMENU_LABEL, BrainsTabAction, handle_tab_action, indicator_label, on_tab_menu_opened,
+    session_brains, tab_indicator, tab_menu_items,
 };
 
 /// How long a cached `brain ls` result is considered fresh.
@@ -340,21 +340,8 @@ impl BrainsModel {
         );
     }
 
-    /// Adds `brain` to, or removes it from, the brains loaded in new panes.
-    pub fn set_default_brain(
-        &mut self,
-        brain: &BrainName,
-        enabled: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        update_default_brains(ctx, |current| {
-            let loaded = current.contains(brain);
-            if loaded == enabled {
-                current.to_vec()
-            } else {
-                lifecycle::toggle(current, brain)
-            }
-        });
+    pub fn set_default_brains(&mut self, brains: &[BrainName], ctx: &mut ModelContext<Self>) {
+        update_default_brains(ctx, |_| brains.to_vec());
         ctx.emit(BrainsModelEvent::Changed);
     }
 
@@ -449,6 +436,10 @@ pub fn toggle_brain(session: SessionId, brain: &BrainName, ctx: &mut AppContext)
 /// Unloads every brain of the pane; the pane is left with no memory.
 pub fn unload_all(session: SessionId, ctx: &mut AppContext) {
     update_pane_brains(session, ctx, |_| Vec::new());
+}
+
+pub fn set_pane_brains(session: SessionId, brains: &[BrainName], ctx: &mut AppContext) {
+    update_pane_brains(session, ctx, |_| brains.to_vec());
 }
 
 fn update_pane_brains(

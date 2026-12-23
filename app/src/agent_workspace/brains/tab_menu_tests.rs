@@ -4,42 +4,19 @@ fn brain(name: &str) -> BrainName {
     BrainName::new(name).unwrap()
 }
 
-fn known(name: &str) -> Brain {
-    Brain {
-        name: name.to_owned(),
-        title: None,
-        notes: 0,
-        rules: 0,
-        pending: 0,
-        created_at: None,
-        updated_at: None,
-        shared: false,
-    }
+#[test]
+fn account_line_only_when_the_tab_has_an_account() {
+    assert_eq!(account_label(None), None);
+    let acme = AccountName::new("acme").unwrap();
+    assert_eq!(account_label(Some(&acme)), Some("Account: acme".to_owned()));
 }
 
 #[test]
-fn menu_checks_loaded_brains_and_keeps_unknown_loaded_ones() {
-    let entries = brain_menu_entries(
-        &[known("acme"), known("globex")],
-        &[brain("globex"), brain("initech")],
-    );
-
+fn submenu_subtitle_summarizes_loaded_brains() {
+    assert_eq!(brains_submenu_subtitle(&[]), NO_MEMORY_SUBTITLE);
     assert_eq!(
-        entries,
-        vec![
-            BrainMenuEntry {
-                brain: brain("acme"),
-                loaded: false
-            },
-            BrainMenuEntry {
-                brain: brain("globex"),
-                loaded: true
-            },
-            BrainMenuEntry {
-                brain: brain("initech"),
-                loaded: true
-            },
-        ]
+        brains_submenu_subtitle(&[brain("acme"), brain("globex")]),
+        "acme +1"
     );
 }
 

@@ -107,6 +107,25 @@ fn unload_all_writes_empty_list() {
 }
 
 #[test]
+fn set_pane_brains_replaces_the_loaded_brains() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, brains) = setup(&mut app, dir.path());
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(session(1), binding(&["acme"]), ctx);
+        });
+
+        app.update(|ctx| set_pane_brains(session(1), &[brain("globex"), brain("initech")], ctx));
+
+        assert_eq!(
+            file_brains(&app, &brains, dir.path(), session(1)),
+            SessionFileRead::Valid(vec![brain("globex"), brain("initech")])
+        );
+    });
+}
+
+#[test]
 fn closing_a_pane_deletes_its_brains_file() {
     let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
     App::test((), |mut app| async move {

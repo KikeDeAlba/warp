@@ -178,10 +178,11 @@ pub fn choose_brains_and_launch(
     }
     let request = brains_modal::LaunchRequest {
         spec: spec.clone(),
-        known: if offers_brains { known } else { Vec::new() },
         defaults: if offers_brains { defaults } else { Vec::new() },
         offers_brains,
         ask_directory,
+        directory: None,
+        completion: None,
     };
     workspace.open_agent_workspace_brains_modal(request, ctx);
 }

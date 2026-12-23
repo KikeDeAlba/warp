@@ -19,6 +19,7 @@ use super::AgentWorkspacePageEvent;
 use super::brain_merge_modal::{BrainPickerEvent, BrainPickerModal, BrainPickerPurpose};
 use super::brain_name_modal::{BrainNameModal, BrainNameModalEvent, BrainNameMode};
 use crate::agent_workspace;
+use crate::agent_workspace::brains::picker::{BrainsPicker, BrainsPickerEvent, BrainsPickerOptions};
 use crate::agent_workspace::brains::{BrainsModel, BrainsModelEvent};
 use crate::agent_workspace::gaze::GazeAvailability;
 use crate::agent_workspace::gaze::types::{Brain, PendingNote};
@@ -46,7 +47,6 @@ pub enum BrainsPageAction {
     RequestDelete(BrainName),
     CancelDelete,
     ConfirmDelete { brain: BrainName, force: bool },
-    ToggleDefault(BrainName),
     OpenAssign(String),
     Discard(String),
     SaveGazePath,
@@ -69,7 +69,6 @@ struct BrainRowState {
     rename: MouseStateHandle,
     merge: MouseStateHandle,
     delete: MouseStateHandle,
-    default_checkbox: MouseStateHandle,
 }
 
 #[derive(Default)]
@@ -82,6 +81,7 @@ pub struct BrainsPageView {
     page: PageType<Self>,
     name_modal: ViewHandle<BrainNameModal>,
     picker: ViewHandle<BrainPickerModal>,
+    default_picker: ViewHandle<BrainsPicker>,
     form: Option<InlineForm>,
     pending_delete: Option<PendingDelete>,
     brain_rows: HashMap<String, BrainRowState>,
@@ -111,6 +111,17 @@ impl BrainsPageView {
         let picker = ctx.add_typed_action_view(BrainPickerModal::new);
         ctx.subscribe_to_view(&picker, |me, _, event, ctx| {
             me.handle_picker_event(event, ctx);
+        });
+
+        let default_picker = ctx
+            .add_typed_action_view(|ctx| BrainsPicker::new(BrainsPickerOptions::settings_page(), ctx));
+        let defaults = default_brains(ctx);
+        default_picker.update(ctx, |picker, ctx| picker.open(&defaults, ctx));
+        ctx.subscribe_to_view(&default_picker, |me, _, event, ctx| {
+            if let BrainsPickerEvent::Changed(brains) = event {
+                let brains = brains.clone();
+                me.update_brains(ctx, move |model, ctx| model.set_default_brains(&brains, ctx));
+            }
         });
 
         let gaze_path_editor = ctx.add_typed_action_view(|ctx| {
@@ -156,6 +167,7 @@ impl BrainsPageView {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new(PAGE_TITLE))),
             name_modal,
             picker,
+            default_picker,
             form: None,
             pending_delete: None,
             brain_rows: HashMap::new(),
@@ -172,7 +184,14 @@ impl BrainsPageView {
         view
     }
 
+    fn sync_default_picker(&mut self, ctx: &mut ViewContext<Self>) {
+        let defaults = default_brains(ctx);
+        self.default_picker
+            .update(ctx, |picker, ctx| picker.set_selected(&defaults, ctx));
+    }
+
     fn handle_brains_event(&mut self, event: &BrainsModelEvent, ctx: &mut ViewContext<Self>) {
+        self.sync_default_picker(ctx);
         match event {
             BrainsModelEvent::Changed => {}
             BrainsModelEvent::OperationSucceeded(message) => {
@@ -638,6 +657,14 @@ impl SettingsWidget for BrainListWidget {
     }
 }
 
+fn default_brains(ctx: &AppContext) -> Vec<BrainName> {
+    if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+        parse_brain_list(AgentWorkspaceSettings::as_ref(ctx).default_brains.value())
+    } else {
+        Vec::new()
+    }
+}
+
 struct DefaultBrainsWidget;
 
 impl SettingsWidget for DefaultBrainsWidget {
@@ -655,35 +682,8 @@ impl SettingsWidget for DefaultBrainsWidget {
         &self,
         view: &BrainsPageView,
         appearance: &Appearance,
-        app: &AppContext,
+        _app: &AppContext,
     ) -> Box<dyn Element> {
-        let defaults = if app.has_singleton_model::<AgentWorkspaceSettings>() {
-            parse_brain_list(AgentWorkspaceSettings::as_ref(app).default_brains.value())
-        } else {
-            Vec::new()
-        };
-        let mut checkboxes = Wrap::row().with_spacing(16.).with_run_spacing(8.);
-        for brain in BrainsModel::as_ref(app).brains() {
-            let (Some(state), Ok(name)) = (
-                view.brain_rows.get(&brain.name),
-                BrainName::new(brain.name.as_str()),
-            ) else {
-                continue;
-            };
-            let checked = defaults.contains(&name);
-            checkboxes.add_child(
-                appearance
-                    .ui_builder()
-                    .checkbox(state.default_checkbox.clone(), Some(12.))
-                    .with_label(appearance.ui_builder().span(brain.name.clone()))
-                    .check(checked)
-                    .build()
-                    .on_click(move |ctx, _, _| {
-                        ctx.dispatch_typed_action(BrainsPageAction::ToggleDefault(name.clone()))
-                    })
-                    .finish(),
-            );
-        }
         Container::new(
             Flex::column()
                 .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -693,7 +693,7 @@ impl SettingsWidget for DefaultBrainsWidget {
                     appearance,
                     "Loaded in every new tab and split. None selected means new tabs have no memory.",
                 ))
-                .with_child(checkboxes.finish())
+                .with_child(ChildView::new(&view.default_picker).finish())
                 .finish(),
         )
         .with_margin_top(16.)
@@ -880,17 +880,6 @@ impl TypedActionView for BrainsPageView {
                 let (brain, force) = (brain.clone(), *force);
                 self.update_brains(ctx, move |model, ctx| model.remove_brain(brain, force, ctx));
             }
-            BrainsPageAction::ToggleDefault(brain) => {
-                let brain = brain.clone();
-                self.update_brains(ctx, move |model, ctx| {
-                    let defaults = if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
-                        parse_brain_list(AgentWorkspaceSettings::as_ref(ctx).default_brains.value())
-                    } else {
-                        Vec::new()
-                    };
-                    model.set_default_brain(&brain, !defaults.contains(&brain), ctx);
-                });
-            }
             BrainsPageAction::Discard(id) => {
                 let id = id.clone();
                 self.update_brains(ctx, move |model, ctx| model.discard_pending(id, ctx));
@@ -917,6 +906,9 @@ impl SettingsPageMeta for BrainsPageView {
     }
 
     fn on_page_selected(&mut self, _allow_steal_focus: bool, ctx: &mut ViewContext<Self>) {
+        let defaults = default_brains(ctx);
+        self.default_picker
+            .update(ctx, |picker, ctx| picker.open(&defaults, ctx));
         self.update_brains(ctx, |model, ctx| {
             model.start(ctx);
             model.refresh_all(ctx);
