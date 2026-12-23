@@ -16,14 +16,16 @@ use super::session::{AgentWorkspaceEvent, AgentWorkspaceModel};
 use super::settings::{AgentWorkspaceSettings, parse_brain_list};
 
 pub mod lifecycle;
+pub mod picker;
+pub mod picker_model;
 pub mod session_file;
 pub mod tab_menu;
 
 pub use lifecycle::BrainChange;
 use session_file::SessionFileWriter;
 pub use tab_menu::{
-    BrainsTabAction, handle_tab_action, indicator_label, on_tab_menu_opened, tab_indicator,
-    tab_menu_items,
+    BRAINS_SUBMENU_LABEL, BrainsTabAction, handle_tab_action, indicator_label, on_tab_menu_opened,
+    session_brains, tab_indicator, tab_menu_items,
 };
 
 /// How long a cached `brain ls` result is considered fresh.
@@ -280,7 +282,9 @@ impl BrainsModel {
                     apply_brain_change(&BrainChange::Removed(name), ctx);
                     ctx.emit(BrainsModelEvent::OperationSucceeded(message));
                 }
-                Err(GazeError::Api { code, .. }) if code == error_codes::NOT_EMPTY => {
+                Err(GazeError::Api { code, .. })
+                    if is_error_code(&code, error_codes::NOT_EMPTY) =>
+                {
                     ctx.emit(BrainsModelEvent::RemovalNeedsForce(name));
                 }
                 Err(err) => ctx.emit(BrainsModelEvent::OperationFailed(error_message(&err))),
@@ -338,21 +342,8 @@ impl BrainsModel {
         );
     }
 
-    /// Adds `brain` to, or removes it from, the brains loaded in new panes.
-    pub fn set_default_brain(
-        &mut self,
-        brain: &BrainName,
-        enabled: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        update_default_brains(ctx, |current| {
-            let loaded = current.contains(brain);
-            if loaded == enabled {
-                current.to_vec()
-            } else {
-                lifecycle::toggle(current, brain)
-            }
-        });
+    pub fn set_default_brains(&mut self, brains: &[BrainName], ctx: &mut ModelContext<Self>) {
+        update_default_brains(ctx, |_| brains.to_vec());
         ctx.emit(BrainsModelEvent::Changed);
     }
 
@@ -387,6 +378,10 @@ impl SingletonEntity for BrainsModel {}
 fn client(ctx: &AppContext) -> Option<GazeClient> {
     ctx.has_singleton_model::<GazeClient>()
         .then(|| GazeClient::as_ref(ctx).clone())
+}
+
+pub fn is_error_code(code: &str, expected: &str) -> bool {
+    code.eq_ignore_ascii_case(expected)
 }
 
 /// User-facing text for a failed gaze command. Never includes gaze's stderr.
@@ -447,6 +442,10 @@ pub fn toggle_brain(session: SessionId, brain: &BrainName, ctx: &mut AppContext)
 /// Unloads every brain of the pane; the pane is left with no memory.
 pub fn unload_all(session: SessionId, ctx: &mut AppContext) {
     update_pane_brains(session, ctx, |_| Vec::new());
+}
+
+pub fn set_pane_brains(session: SessionId, brains: &[BrainName], ctx: &mut AppContext) {
+    update_pane_brains(session, ctx, |_| brains.to_vec());
 }
 
 fn update_pane_brains(

@@ -13,7 +13,7 @@ pub fn pane_template(
     extra_env: BTreeMap<String, String>,
 ) -> PaneTemplateType {
     PaneTemplateType::PaneTemplate {
-        cwd: cwd.unwrap_or_default(),
+        cwd: spec.cwd.clone().or(cwd).unwrap_or_default(),
         commands: vec![CommandTemplate {
             exec: command.to_owned(),
         }],

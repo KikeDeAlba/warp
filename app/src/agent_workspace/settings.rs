@@ -110,6 +110,16 @@ define_settings_group!(AgentWorkspaceSettings, settings: [
         toml_path: "agent_workspace.brains.default",
         description: "Gaze brains loaded in new panes. Empty means no memory.",
     },
+    launch_ask_directory: AgentWorkspaceLaunchAskDirectory {
+        type: bool,
+        default: true,
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agent_workspace.launch.ask_directory",
+        description: "Whether launching an agent tab asks for the directory it opens in.",
+    },
     gaze_path: AgentWorkspaceGazePath {
         type: String,
         default: String::new(),

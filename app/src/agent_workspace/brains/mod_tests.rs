@@ -107,6 +107,33 @@ fn unload_all_writes_empty_list() {
 }
 
 #[test]
+fn gaze_error_codes_match_regardless_of_case() {
+    assert!(is_error_code("NOT_EMPTY", error_codes::NOT_EMPTY));
+    assert!(is_error_code("not_found", error_codes::NOT_FOUND));
+    assert!(is_error_code("Not_Found", error_codes::NOT_FOUND));
+    assert!(!is_error_code("conflict", error_codes::NOT_FOUND));
+}
+
+#[test]
+fn set_pane_brains_replaces_the_loaded_brains() {
+    let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
+    App::test((), |mut app| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, brains) = setup(&mut app, dir.path());
+        workspace.update(&mut app, |model, ctx| {
+            model.bind(session(1), binding(&["acme"]), ctx);
+        });
+
+        app.update(|ctx| set_pane_brains(session(1), &[brain("globex"), brain("initech")], ctx));
+
+        assert_eq!(
+            file_brains(&app, &brains, dir.path(), session(1)),
+            SessionFileRead::Valid(vec![brain("globex"), brain("initech")])
+        );
+    });
+}
+
+#[test]
 fn closing_a_pane_deletes_its_brains_file() {
     let _flag = FeatureFlag::AgentWorkspace.override_enabled(true);
     App::test((), |mut app| async move {
@@ -183,7 +210,7 @@ case "$1 $2" in
   "brain merge") printf '{"ok":true,"command":"brain merge","schemaVersion":1,"data":{"from":"%s","into":"%s","movedNotes":2,"movedRules":0,"brain":{"name":"%s",%s}}}' "$3" "$4" "$4" "$ts";;
   "brain rm")
     if [ "$3" = "initech" ] && [ "$4" != "--force" ]; then
-      printf '{"ok":false,"command":"brain rm","schemaVersion":1,"error":{"code":"not_empty","message":"brain has 12 notes; use --force"}}'; exit 1
+      printf '{"ok":false,"command":"brain rm","schemaVersion":1,"error":{"code":"NOT_EMPTY","message":"brain has 12 notes; use --force"}}'; exit 1
     fi
     printf '{"ok":true,"command":"brain rm","schemaVersion":1,"data":{"name":"%s","removedNotes":0,"removedRules":0}}' "$3";;
   "pending ls") printf '{"ok":true,"command":"pending ls","schemaVersion":1,"data":[{"id":"p_7k2m9x","kind":"decision","title":"Use tmp and rename","suggestedBrains":["acme"]}]}';;
