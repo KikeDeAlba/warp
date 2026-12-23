@@ -229,3 +229,78 @@ fn command_line_quotes_each_argument() {
         "globex-bot --tui --name 'Acme Corp' '$HOME;rm'"
     );
 }
+
+#[test]
+fn every_builtin_harness_gets_its_own_default_argv() {
+    let expected = [
+        (
+            BuiltinAgent::Claude,
+            vec!["--allow-dangerously-skip-permissions"],
+        ),
+        (
+            BuiltinAgent::Codex,
+            vec!["--dangerously-bypass-approvals-and-sandbox"],
+        ),
+        (BuiltinAgent::OpenCode, vec!["--auto"]),
+        (BuiltinAgent::Cursor, vec!["--force"]),
+        (
+            BuiltinAgent::Antigravity,
+            vec!["--dangerously-skip-permissions"],
+        ),
+        (BuiltinAgent::Gemini, vec![]),
+    ];
+    for (agent, flags) in expected {
+        assert_eq!(
+            launch_args(&AgentId::Builtin(agent), &HashMap::new(), &HashMap::new()),
+            flags,
+            "{agent:?}"
+        );
+    }
+}
+
+#[test]
+fn turning_skip_permissions_off_keeps_only_the_extra_args_for_each_harness() {
+    for agent in enum_iterator::all::<BuiltinAgent>() {
+        let id = AgentId::Builtin(agent);
+        let skip = HashMap::from([(id.to_string(), false)]);
+        let extra = HashMap::from([(id.to_string(), "--profile acme".to_owned())]);
+
+        assert_eq!(
+            launch_args(&id, &skip, &extra),
+            vec!["--profile".to_owned(), "acme".to_owned()],
+            "{agent:?}"
+        );
+    }
+}
+
+#[test]
+fn extra_args_for_one_harness_never_leak_into_another() {
+    let extra = HashMap::from([("codex".to_owned(), "--model gpt-acme".to_owned())]);
+
+    assert_eq!(
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::Claude),
+            &HashMap::new(),
+            &extra
+        ),
+        vec!["--allow-dangerously-skip-permissions".to_owned()]
+    );
+}
+
+#[test]
+fn hostile_extra_args_stay_one_quoted_word_each_on_the_command_line() {
+    let extra = HashMap::from([(
+        "claude".to_owned(),
+        r#"--append-system-prompt "Acme; rm -rf / $(whoami) `id` 'x'""#.to_owned(),
+    )]);
+    let args = launch_args(
+        &AgentId::Builtin(BuiltinAgent::Claude),
+        &HashMap::new(),
+        &extra,
+    );
+
+    assert_eq!(args.len(), 3);
+    assert_eq!(args[2], "Acme; rm -rf / $(whoami) `id` 'x'");
+    let line = command_line("claude", &args);
+    assert_eq!(shell_words::split(&line).unwrap()[1..], args[..]);
+}

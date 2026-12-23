@@ -270,3 +270,7 @@ impl Entity for RulesSync {
 }
 
 impl SingletonEntity for RulesSync {}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;
