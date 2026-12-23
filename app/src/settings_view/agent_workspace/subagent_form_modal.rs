@@ -10,8 +10,8 @@ use warpui::elements::{
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::{
-    AppContext, Element, Entity, FocusContext, SingletonEntity, TypedActionView, View,
-    ViewContext, ViewHandle,
+    AppContext, Element, Entity, FocusContext, SingletonEntity, TypedActionView, View, ViewContext,
+    ViewHandle,
 };
 
 use crate::agent_workspace::subagents::source::{
@@ -399,16 +399,23 @@ impl SubagentFormModal {
         });
     }
 
-    fn handle_editor_event(&mut self, field: Field, event: &EditorEvent, ctx: &mut ViewContext<Self>) {
+    fn handle_editor_event(
+        &mut self,
+        field: Field,
+        event: &EditorEvent,
+        ctx: &mut ViewContext<Self>,
+    ) {
         match event {
             EditorEvent::Focused => self.focused = field,
             EditorEvent::Navigate(NavigationKey::Tab) => self.focus(field.next(), ctx),
             EditorEvent::Navigate(NavigationKey::ShiftTab) => self.focus(field.previous(), ctx),
             EditorEvent::Navigate(NavigationKey::Up) if field == Field::Body => {
-                self.editor(field).update(ctx, |editor, ctx| editor.move_up(ctx));
+                self.editor(field)
+                    .update(ctx, |editor, ctx| editor.move_up(ctx));
             }
             EditorEvent::Navigate(NavigationKey::Down) if field == Field::Body => {
-                self.editor(field).update(ctx, |editor, ctx| editor.move_down(ctx));
+                self.editor(field)
+                    .update(ctx, |editor, ctx| editor.move_down(ctx));
             }
             EditorEvent::Enter if field != Field::Body => self.submit(ctx),
             EditorEvent::Escape => ctx.emit(SubagentFormEvent::Close),
@@ -423,9 +430,13 @@ impl SubagentFormModal {
 
     fn label(text: &str, appearance: &Appearance) -> Box<dyn Element> {
         Container::new(
-            Text::new(text.to_owned(), appearance.ui_font_family(), LABEL_FONT_SIZE)
-                .with_color(appearance.theme().active_ui_text_color().into())
-                .finish(),
+            Text::new(
+                text.to_owned(),
+                appearance.ui_font_family(),
+                LABEL_FONT_SIZE,
+            )
+            .with_color(appearance.theme().active_ui_text_color().into())
+            .finish(),
         )
         .with_margin_bottom(4.)
         .finish()
@@ -434,9 +445,13 @@ impl SubagentFormModal {
     fn hint(text: &str, appearance: &Appearance) -> Box<dyn Element> {
         let theme = appearance.theme();
         Container::new(
-            Text::new(text.to_owned(), appearance.ui_font_family(), LABEL_FONT_SIZE)
-                .with_color(theme.sub_text_color(theme.background()).into())
-                .finish(),
+            Text::new(
+                text.to_owned(),
+                appearance.ui_font_family(),
+                LABEL_FONT_SIZE,
+            )
+            .with_color(theme.sub_text_color(theme.background()).into())
+            .finish(),
         )
         .with_margin_top(4.)
         .finish()
@@ -476,8 +491,7 @@ impl SubagentFormModal {
             self.all_tools_button.clone(),
             SubagentFormAction::ToggleAllTools,
         ));
-        for (index, (tool, mouse_state)) in KNOWN_TOOLS.iter().zip(&self.tool_buttons).enumerate()
-        {
+        for (index, (tool, mouse_state)) in KNOWN_TOOLS.iter().zip(&self.tool_buttons).enumerate() {
             let selected = !self.tools.all && self.tools.known.iter().any(|known| known == tool);
             chips.add_child(Self::chip(
                 appearance,
@@ -581,7 +595,8 @@ impl View for SubagentFormModal {
     fn render(&self, app: &AppContext) -> Box<dyn Element> {
         let appearance = Appearance::as_ref(app);
         let theme = appearance.theme();
-        let section = |child: Box<dyn Element>| Container::new(child).with_margin_bottom(12.).finish();
+        let section =
+            |child: Box<dyn Element>| Container::new(child).with_margin_bottom(12.).finish();
 
         let mut form = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
         form.add_child(Self::label("Name", appearance));
@@ -637,7 +652,9 @@ impl View for SubagentFormModal {
                     1.,
                     ClippedScrollable::vertical(
                         self.form_scroll.clone(),
-                        Container::new(form.finish()).with_padding_right(12.).finish(),
+                        Container::new(form.finish())
+                            .with_padding_right(12.)
+                            .finish(),
                         ScrollbarWidth::Auto,
                         theme.nonactive_ui_detail().into(),
                         theme.active_ui_detail().into(),

@@ -312,7 +312,11 @@ impl SubagentForm {
         Self {
             name,
             description: FORM_DESCRIPTION_TEMPLATE.to_owned(),
-            tools: Some(vec!["Read".to_owned(), "Grep".to_owned(), "Glob".to_owned()]),
+            tools: Some(vec![
+                "Read".to_owned(),
+                "Grep".to_owned(),
+                "Glob".to_owned(),
+            ]),
             model: None,
             effort: None,
             max_turns: None,
@@ -348,12 +352,13 @@ impl SubagentForm {
                 .map(|value| value.trim())
                 .filter(|value| !value.is_empty())
         };
-        let max_turns = match attribute("maxTurns") {
-            Some(value) => Some(value.parse::<u32>().map_err(|_| {
-                format!("maxTurns \"{value}\" is not a number; edit the .md file")
-            })?),
-            None => None,
-        };
+        let max_turns =
+            match attribute("maxTurns") {
+                Some(value) => Some(value.parse::<u32>().map_err(|_| {
+                    format!("maxTurns \"{value}\" is not a number; edit the .md file")
+                })?),
+                None => None,
+            };
         Ok(Self {
             name: attribute("name").unwrap_or(fallback_name).to_owned(),
             description: attribute("description").unwrap_or_default().to_owned(),
@@ -374,7 +379,11 @@ impl SubagentForm {
         if let Some(tools) = &self.tools {
             lines.push(format!("tools: {}", frontmatter_value(&tools.join(", "))));
         }
-        if let Some(model) = self.model.as_deref().filter(|model| !model.trim().is_empty()) {
+        if let Some(model) = self
+            .model
+            .as_deref()
+            .filter(|model| !model.trim().is_empty())
+        {
             lines.push(format!("model: {}", frontmatter_value(model)));
         }
         if let Some(effort) = self

@@ -350,7 +350,9 @@ fn trash_moves_the_file_with_a_timestamp() {
     let trashed = trash_subagent(dir.path(), &path, now).unwrap();
     assert_eq!(
         trashed,
-        dir.path().join(".trash").join("reviewer-20260102T030405.md")
+        dir.path()
+            .join(".trash")
+            .join("reviewer-20260102T030405.md")
     );
     assert!(!path.exists());
     assert_eq!(fs::read_to_string(&trashed).unwrap(), REVIEWER);

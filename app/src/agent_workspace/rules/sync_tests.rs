@@ -541,8 +541,8 @@ fn preview_renders_the_block_for_each_agent() {
 
 #[test]
 fn preview_reports_markers_in_the_source() {
-    let err = preview_managed_block("<!-- warp:rules:end -->\n", RenderAgent::Claude, 5)
-        .unwrap_err();
+    let err =
+        preview_managed_block("<!-- warp:rules:end -->\n", RenderAgent::Claude, 5).unwrap_err();
     assert!(err.contains("marker"), "{err}");
 }
 

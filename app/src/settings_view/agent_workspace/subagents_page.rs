@@ -668,13 +668,14 @@ impl SettingsWidget for SubagentToolbarWidget {
         _app: &AppContext,
     ) -> Box<dyn Element> {
         let theme = appearance.theme();
-        let search = Container::new(Clipped::new(ChildView::new(&view.search_editor).finish()).finish())
-            .with_background(theme.surface_2())
-            .with_border(Border::all(1.).with_border_color(internal_colors::neutral_4(theme)))
-            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
-            .with_horizontal_padding(8.)
-            .with_vertical_padding(6.)
-            .finish();
+        let search =
+            Container::new(Clipped::new(ChildView::new(&view.search_editor).finish()).finish())
+                .with_background(theme.surface_2())
+                .with_border(Border::all(1.).with_border_color(internal_colors::neutral_4(theme)))
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+                .with_horizontal_padding(8.)
+                .with_vertical_padding(6.)
+                .finish();
         Container::new(
             Flex::row()
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)

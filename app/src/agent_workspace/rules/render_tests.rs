@@ -199,5 +199,8 @@ fn substitutes_the_parallel_subagents_placeholder() {
         ),
         "At most 3 agents; 3 max."
     );
-    assert_eq!(substitute_placeholders("no placeholder", 3), "no placeholder");
+    assert_eq!(
+        substitute_placeholders("no placeholder", 3),
+        "no placeholder"
+    );
 }

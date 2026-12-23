@@ -6,8 +6,8 @@ use warp_editor::editor::NavigationKey;
 use warp_errors::report_if_error;
 use warpui::elements::{
     Border, ChildView, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container,
-    CornerRadius, CrossAxisAlignment, Element, Fill, Flex, MouseStateHandle, ParentElement,
-    Radius, ScrollbarWidth, Text, Wrap,
+    CornerRadius, CrossAxisAlignment, Element, Fill, Flex, MouseStateHandle, ParentElement, Radius,
+    ScrollbarWidth, Text, Wrap,
 };
 use warpui::keymap::ContextPredicate;
 use warpui::ui_components::button::ButtonVariant;
@@ -596,9 +596,13 @@ impl SettingsWidget for RulesPreviewWidget {
             Container::new(
                 ClippedScrollable::vertical(
                     self.scroll.clone(),
-                    Text::new(preview, appearance.monospace_font_family(), CONTENT_FONT_SIZE)
-                        .with_color(theme.active_ui_text_color().into())
-                        .finish(),
+                    Text::new(
+                        preview,
+                        appearance.monospace_font_family(),
+                        CONTENT_FONT_SIZE,
+                    )
+                    .with_color(theme.active_ui_text_color().into())
+                    .finish(),
                     ScrollbarWidth::Auto,
                     theme.nonactive_ui_detail().into(),
                     theme.active_ui_detail().into(),
@@ -622,7 +626,11 @@ impl SettingsWidget for RulesPreviewWidget {
                     .to_owned(),
                 appearance,
             ))
-            .with_child(Container::new(targets.finish()).with_vertical_margin(8.).finish())
+            .with_child(
+                Container::new(targets.finish())
+                    .with_vertical_margin(8.)
+                    .finish(),
+            )
             .with_child(block)
             .finish()
     }
