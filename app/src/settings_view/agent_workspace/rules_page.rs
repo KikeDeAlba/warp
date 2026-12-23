@@ -135,6 +135,8 @@ impl RulesPageView {
                  between `::: agent claude codex` and `:::` reach only the listed agents.",
             )),
             Box::new(RulesSourceWidget::default()),
+            Box::new(RulesEditorWidget::default()),
+            Box::new(RulesPreviewWidget::default()),
             Box::new(RulesSyncWidget::default()),
             Box::new(AutoSyncWidget::default()),
             Box::new(IncludeGlobalWidget::default()),
@@ -144,8 +146,58 @@ impl RulesPageView {
                 .map(|target| Box::new(RulesTargetWidget::new(target)) as Box<_>),
         );
         widgets.push(Box::new(RulesDestinationsWidget));
-        Self {
+        let mut view = Self {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Rules"))),
+            editor,
+            saved_text: None,
+            preview_target: RulesTarget::Claude,
+        };
+        view.load_source(ctx);
+        view
+    }
+
+    fn editor_text(&self, app: &AppContext) -> String {
+        self.editor.as_ref(app).buffer_text(app)
+    }
+
+    fn dirty(&self, app: &AppContext) -> bool {
+        is_dirty(&self.editor_text(app), self.saved_text.as_deref())
+    }
+
+    fn load_source(&mut self, ctx: &mut ViewContext<Self>) {
+        let text = RulesSync::source_path().and_then(|path| std::fs::read_to_string(path).ok());
+        let buffer = text.clone().unwrap_or_default();
+        self.saved_text = text;
+        if self.editor_text(ctx) != buffer {
+            self.editor
+                .update(ctx, |editor, ctx| editor.set_buffer_text(&buffer, ctx));
+        }
+        ctx.notify();
+    }
+
+    fn save_source(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some(path) = RulesSync::source_path() else {
+            return;
+        };
+        let text = self.editor_text(ctx);
+        match save_rules_source(&path, &text) {
+            Ok(()) => {
+                self.saved_text = Some(text);
+                if ctx.has_singleton_model::<RulesSync>() {
+                    RulesSync::handle(ctx).update(ctx, |rules, ctx| {
+                        rules.refresh_source_exists(ctx);
+                        rules.sync_now(ctx);
+                    });
+                }
+                ctx.emit(AgentWorkspacePageEvent::ShowToast {
+                    message: format!("Saved {}", display_path(&path)),
+                    flavor: ToastFlavor::Success,
+                });
+            }
+            Err(err) => ctx.emit(AgentWorkspacePageEvent::ShowToast {
+                message: format!("Could not save RULES.md: {err}"),
+                flavor: ToastFlavor::Error,
+            }),
         }
     }
 
@@ -202,6 +254,9 @@ impl TypedActionView for RulesPageView {
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
             RulesPageAction::EditSource => self.edit_source(ctx),
+            RulesPageAction::SaveSource => self.save_source(ctx),
+            RulesPageAction::RevertSource => self.load_source(ctx),
+            RulesPageAction::SetPreviewTarget(target) => self.preview_target = *target,
             RulesPageAction::SyncNow => {
                 RulesSync::handle(ctx).update(ctx, |rules, ctx| rules.sync_now(ctx));
             }
@@ -350,7 +405,11 @@ pub(super) fn sync_status_label(
 }
 
 pub(super) fn source_button_label(exists: bool) -> &'static str {
-    if exists { "Edit" } else { "Create RULES.md" }
+    if exists {
+        "Open in editor"
+    } else {
+        "Create RULES.md"
+    }
 }
 
 fn source_path_label() -> String {
@@ -394,6 +453,178 @@ impl SettingsWidget for RulesSourceWidget {
             ),
             Some(source_path_label()),
         )
+    }
+}
+
+#[derive(Default)]
+struct RulesEditorWidget {
+    scroll: ClippedScrollStateHandle,
+    save_button: MouseStateHandle,
+    revert_button: MouseStateHandle,
+}
+
+impl SettingsWidget for RulesEditorWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules editor RULES.md edit save revert"
+    }
+
+    fn widget_id(&self) -> &'static str {
+        "agent_workspace_rules_editor"
+    }
+
+    fn render(
+        &self,
+        view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let dirty = view.dirty(app);
+        let editor = ConstrainedBox::new(
+            Container::new(
+                ClippedScrollable::vertical(
+                    self.scroll.clone(),
+                    ConstrainedBox::new(ChildView::new(&view.editor).finish())
+                        .with_min_height(RULES_EDITOR_HEIGHT - 16.)
+                        .finish(),
+                    ScrollbarWidth::Auto,
+                    theme.nonactive_ui_detail().into(),
+                    theme.active_ui_detail().into(),
+                    Fill::None,
+                )
+                .finish(),
+            )
+            .with_background(theme.surface_2())
+            .with_border(Border::all(1.).with_border_color(internal_colors::neutral_4(theme)))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+            .with_padding_left(8.)
+            .with_vertical_padding(8.)
+            .finish(),
+        )
+        .with_height(RULES_EDITOR_HEIGHT)
+        .finish();
+        let status = if dirty {
+            "Unsaved changes"
+        } else if view.saved_text.is_none() {
+            "RULES.md does not exist yet; saving creates it."
+        } else {
+            "Saved"
+        };
+        let buttons = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(8.)
+            .with_child(action_button(
+                "Save",
+                self.save_button.clone(),
+                !dirty,
+                appearance,
+                RulesPageAction::SaveSource,
+            ))
+            .with_child(action_button(
+                "Revert",
+                self.revert_button.clone(),
+                !dirty,
+                appearance,
+                RulesPageAction::RevertSource,
+            ))
+            .with_child(secondary_text(status.to_owned(), appearance))
+            .finish();
+        Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_child(editor)
+            .with_child(Container::new(buttons).with_vertical_margin(8.).finish())
+            .finish()
+    }
+}
+
+struct RulesPreviewWidget {
+    scroll: ClippedScrollStateHandle,
+    target_buttons: Vec<(RulesTarget, MouseStateHandle)>,
+}
+
+impl Default for RulesPreviewWidget {
+    fn default() -> Self {
+        Self {
+            scroll: Default::default(),
+            target_buttons: enum_iterator::all::<RulesTarget>()
+                .map(|target| (target, MouseStateHandle::default()))
+                .collect(),
+        }
+    }
+}
+
+impl SettingsWidget for RulesPreviewWidget {
+    type View = RulesPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace rules preview render claude codex opencode gemini antigravity block"
+    }
+
+    fn render(
+        &self,
+        view: &RulesPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let mut targets = Wrap::row().with_spacing(6.).with_run_spacing(6.);
+        for (target, mouse_state) in &self.target_buttons {
+            let variant = if *target == view.preview_target {
+                ButtonVariant::Accent
+            } else {
+                ButtonVariant::Secondary
+            };
+            let action = RulesPageAction::SetPreviewTarget(*target);
+            targets.add_child(
+                appearance
+                    .ui_builder()
+                    .button(variant, mouse_state.clone())
+                    .with_centered_text_label(rules_target_label(*target).to_owned())
+                    .build()
+                    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(action.clone()))
+                    .finish(),
+            );
+        }
+        let preview = preview_text(
+            &view.editor_text(app),
+            view.preview_target,
+            RulesSync::max_parallel_subagents(app),
+        );
+        let block = ConstrainedBox::new(
+            Container::new(
+                ClippedScrollable::vertical(
+                    self.scroll.clone(),
+                    Text::new(preview, appearance.monospace_font_family(), CONTENT_FONT_SIZE)
+                        .with_color(theme.active_ui_text_color().into())
+                        .finish(),
+                    ScrollbarWidth::Auto,
+                    theme.nonactive_ui_detail().into(),
+                    theme.active_ui_detail().into(),
+                    Fill::None,
+                )
+                .finish(),
+            )
+            .with_background(theme.surface_1())
+            .with_border(Border::all(1.).with_border_color(internal_colors::neutral_4(theme)))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+            .with_uniform_padding(8.)
+            .finish(),
+        )
+        .with_max_height(RULES_PREVIEW_HEIGHT)
+        .finish();
+        Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_child(secondary_text(
+                "Preview of the managed block each agent receives, from the text above (unsaved \
+                 changes included)."
+                    .to_owned(),
+                appearance,
+            ))
+            .with_child(Container::new(targets.finish()).with_vertical_margin(8.).finish())
+            .with_child(block)
+            .finish()
     }
 }
 
