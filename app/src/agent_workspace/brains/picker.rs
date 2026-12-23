@@ -19,7 +19,7 @@ use warpui::{
     ViewHandle,
 };
 
-use super::picker_model::{FocusMove, PickerBrain, PickerState};
+use super::picker_model::{FocusMove, PickerBrain, PickerState, SearchEnter};
 use super::{BrainsModel, BrainsModelEvent};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
@@ -42,6 +42,7 @@ pub const TILE_SPACING: f32 = 8.;
 pub const PICKER_PADDING: f32 = 12.;
 
 const PICKER_CONTEXT: &str = "AgentWorkspaceBrainsPicker";
+const GRID_FOCUSED: &str = "GridFocused";
 const DROP_SHADOW_COLOR: ColorU = ColorU {
     r: 0,
     g: 0,
@@ -72,8 +73,16 @@ pub fn init(app: &mut AppContext) {
             BrainsPickerAction::Move(FocusMove::Right),
             context.clone(),
         ),
-        FixedBinding::new("space", BrainsPickerAction::ToggleFocused, context.clone()),
-        FixedBinding::new("enter", BrainsPickerAction::ToggleFocused, context.clone()),
+        FixedBinding::new(
+            "space",
+            BrainsPickerAction::ToggleFocused,
+            context.clone() & id!(GRID_FOCUSED),
+        ),
+        FixedBinding::new(
+            "enter",
+            BrainsPickerAction::ToggleFocused,
+            context.clone() & id!(GRID_FOCUSED),
+        ),
         FixedBinding::new("escape", BrainsPickerAction::Close, context),
     ]);
 }
@@ -287,17 +296,23 @@ impl BrainsPicker {
                 }
                 ctx.notify();
             }
-            EditorEvent::Enter => {
-                if !self.state.query().trim().is_empty() && self.state.toggle_focused() {
-                    self.emit_changed(ctx);
+            EditorEvent::Enter => match self.state.search_enter() {
+                SearchEnter::Toggle => {
+                    if self.state.toggle_focused() {
+                        self.emit_changed(ctx);
+                    }
                     self.search
                         .update(ctx, |editor, ctx| editor.set_buffer_text("", ctx));
                     self.state.set_query("");
                     ctx.notify();
-                } else {
-                    ctx.emit(BrainsPickerEvent::Submit);
                 }
-            }
+                SearchEnter::FocusFirst => {
+                    self.state.set_focus(Some(0));
+                    ctx.focus_self();
+                    ctx.notify();
+                }
+                SearchEnter::Submit => ctx.emit(BrainsPickerEvent::Submit),
+            },
             EditorEvent::Escape => ctx.emit(BrainsPickerEvent::Close),
             _ => {}
         }
@@ -495,6 +510,14 @@ impl TypedActionView for BrainsPicker {
 impl View for BrainsPicker {
     fn ui_name() -> &'static str {
         PICKER_CONTEXT
+    }
+
+    fn keymap_context(&self, _: &AppContext) -> warpui::keymap::Context {
+        let mut context = Self::default_keymap_context();
+        if self.state.focus().is_some() {
+            context.set.insert(GRID_FOCUSED);
+        }
+        context
     }
 
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {

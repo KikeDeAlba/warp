@@ -84,6 +84,13 @@ pub enum FocusMove {
     Down,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchEnter {
+    Toggle,
+    FocusFirst,
+    Submit,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PickerState {
     known: Vec<Brain>,
@@ -190,6 +197,20 @@ impl PickerState {
             },
         };
         target.is_some_and(|brain| self.toggle(&brain))
+    }
+
+    pub fn search_enter(&self) -> SearchEnter {
+        if self.query.trim().is_empty() {
+            return SearchEnter::Submit;
+        }
+        if self.focus.is_some() {
+            return SearchEnter::Toggle;
+        }
+        match self.visible().len() {
+            0 => SearchEnter::Submit,
+            1 => SearchEnter::Toggle,
+            _ => SearchEnter::FocusFirst,
+        }
     }
 
     pub fn clear(&mut self) -> bool {

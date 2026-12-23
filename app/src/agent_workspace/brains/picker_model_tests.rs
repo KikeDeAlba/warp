@@ -197,3 +197,26 @@ fn focus_is_clamped_when_the_catalog_shrinks() {
     assert_eq!(state.focus(), None);
     assert_eq!(state.move_focus(FocusMove::Down, 3), None);
 }
+
+#[test]
+fn enter_in_the_search_focuses_the_first_of_several_matches() {
+    let known = vec![
+        known("acme", None),
+        known("acme-labs", None),
+        known("globex", None),
+    ];
+    let mut state = PickerState::new(&known, &[]);
+    assert_eq!(state.search_enter(), SearchEnter::Submit);
+
+    state.set_query("acme");
+    assert_eq!(state.search_enter(), SearchEnter::FocusFirst);
+
+    state.set_focus(Some(0));
+    assert_eq!(state.search_enter(), SearchEnter::Toggle);
+
+    state.set_query("glo");
+    assert_eq!(state.search_enter(), SearchEnter::Toggle);
+
+    state.set_query("initech");
+    assert_eq!(state.search_enter(), SearchEnter::Submit);
+}
