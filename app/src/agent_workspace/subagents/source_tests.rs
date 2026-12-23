@@ -134,3 +134,234 @@ fn new_subagent_gets_a_free_valid_name() {
     let markdown = fs::read_to_string(&second).unwrap();
     assert!(validate_source("new-subagent-2", &markdown).is_empty());
 }
+
+fn full_form() -> SubagentForm {
+    SubagentForm {
+        name: "reviewer".to_owned(),
+        description: "Reviews the diff: use proactively before merging.".to_owned(),
+        tools: Some(vec!["Read".to_owned(), "mcp__acme__search".to_owned()]),
+        model: Some("sonnet".to_owned()),
+        effort: Some("high".to_owned()),
+        max_turns: Some(20),
+        body: "Review the diff.\n\n::: agent claude\nOnly Claude.\n:::\n".to_owned(),
+    }
+}
+
+#[test]
+fn form_round_trips_through_markdown() {
+    let form = full_form();
+    let markdown = form.to_markdown();
+    assert_eq!(
+        SubagentForm::from_markdown(&markdown, "reviewer").unwrap(),
+        form
+    );
+    assert!(validate_source("reviewer", &markdown).is_empty());
+    let parsed = parse_subagent(&markdown, RenderAgent::Claude, "reviewer");
+    assert_eq!(parsed.description, form.description);
+    assert_eq!(parsed.tools, form.tools);
+    assert_eq!(parsed.max_turns, Some(20));
+    assert!(parsed.body.contains("Only Claude."));
+    assert!(
+        !parse_subagent(&markdown, RenderAgent::Codex, "reviewer")
+            .body
+            .contains("Only Claude.")
+    );
+}
+
+#[test]
+fn form_reads_an_existing_source() {
+    let form = SubagentForm::from_markdown(REVIEWER, "reviewer").unwrap();
+    assert_eq!(form.name, "reviewer");
+    assert_eq!(form.effort.as_deref(), Some("high"));
+    assert_eq!(form.body, "Review the diff.\n");
+    assert_eq!(
+        SubagentForm::from_markdown(&form.to_markdown(), "x").unwrap(),
+        form
+    );
+}
+
+#[test]
+fn form_keeps_quotes_and_flattens_newlines() {
+    let form = SubagentForm {
+        description: "\"Quoted\" start and end 'x'".to_owned(),
+        ..full_form()
+    };
+    let parsed = SubagentForm::from_markdown(&form.to_markdown(), "reviewer").unwrap();
+    assert_eq!(parsed.description, form.description);
+
+    let multiline = SubagentForm {
+        description: "line one\nline two".to_owned(),
+        ..full_form()
+    };
+    let parsed = SubagentForm::from_markdown(&multiline.to_markdown(), "reviewer").unwrap();
+    assert_eq!(parsed.description, "line one line two");
+}
+
+#[test]
+fn form_without_optional_fields_omits_their_keys() {
+    let form = SubagentForm {
+        tools: None,
+        model: None,
+        effort: Some(String::new()),
+        max_turns: None,
+        ..full_form()
+    };
+    let markdown = form.to_markdown();
+    for key in ["tools:", "model:", "effort:", "maxTurns:"] {
+        assert!(!markdown.contains(key), "{key} in {markdown}");
+    }
+    let parsed = SubagentForm::from_markdown(&markdown, "reviewer").unwrap();
+    assert_eq!(parsed.tools, None);
+    assert_eq!(parsed.effort, None);
+}
+
+#[test]
+fn form_refuses_sources_it_cannot_represent() {
+    let per_agent = "---\nname: demo\ndescription: d\n::: agent codex\neffort: max\n:::\n---\nbody";
+    assert!(
+        SubagentForm::from_markdown(per_agent, "demo")
+            .unwrap_err()
+            .contains("per-agent")
+    );
+    let unknown = "---\nname: demo\ndescription: d\ncolor: red\n---\nbody";
+    assert!(
+        SubagentForm::from_markdown(unknown, "demo")
+            .unwrap_err()
+            .contains("color")
+    );
+    assert_eq!(
+        SubagentForm::from_markdown("plain", "demo").unwrap_err(),
+        "missing frontmatter"
+    );
+}
+
+#[test]
+fn form_validation_reports_sync_errors() {
+    let form = SubagentForm {
+        name: "Bad Name".to_owned(),
+        effort: Some("extreme".to_owned()),
+        ..full_form()
+    };
+    let errors = form.validate().join(" | ");
+    assert!(errors.contains("file name must use lowercase"), "{errors}");
+    assert!(errors.contains("effort must be one of"), "{errors}");
+    assert_eq!(
+        SubagentForm {
+            name: " ".to_owned(),
+            ..full_form()
+        }
+        .validate(),
+        vec!["name is required".to_owned()]
+    );
+}
+
+#[test]
+fn template_form_is_valid_and_uses_a_free_name() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("new-subagent.md"), REVIEWER).unwrap();
+    let form = SubagentForm::template(dir.path());
+    assert_eq!(form.name, "new-subagent-2");
+    assert!(form.validate().is_empty());
+}
+
+#[test]
+fn save_form_creates_and_renames_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join("agents");
+    let form = full_form();
+    let path = save_subagent_form(&agents, None, &form).unwrap();
+    assert_eq!(path, agents.join("reviewer.md"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), form.to_markdown());
+
+    let renamed = SubagentForm {
+        name: "auditor".to_owned(),
+        ..form.clone()
+    };
+    let new_path = save_subagent_form(&agents, Some(&path), &renamed).unwrap();
+    assert_eq!(new_path, agents.join("auditor.md"));
+    assert!(!path.exists());
+    let names: Vec<_> = load_sources(&agents)
+        .unwrap()
+        .into_iter()
+        .map(|source| source.name)
+        .collect();
+    assert_eq!(names, vec!["auditor"]);
+}
+
+#[test]
+fn save_form_refuses_taken_names_and_invalid_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = full_form();
+    let first = save_subagent_form(dir.path(), None, &form).unwrap();
+    let err = save_subagent_form(dir.path(), None, &form).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+
+    let other = SubagentForm {
+        name: "other".to_owned(),
+        ..form.clone()
+    };
+    let other_path = save_subagent_form(dir.path(), None, &other).unwrap();
+    let err = save_subagent_form(dir.path(), Some(&other_path), &form).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert!(other_path.exists() && first.exists());
+
+    let invalid = SubagentForm {
+        body: String::new(),
+        ..form
+    };
+    let err = save_subagent_form(dir.path(), Some(&first), &invalid).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn duplicate_copies_with_a_free_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("reviewer.md");
+    fs::write(&original, REVIEWER).unwrap();
+    let copy = duplicate_subagent(dir.path(), &original).unwrap();
+    assert_eq!(copy, dir.path().join("reviewer-copy.md"));
+    let markdown = fs::read_to_string(&copy).unwrap();
+    assert!(validate_source("reviewer-copy", &markdown).is_empty());
+    assert!(markdown.contains("Review the diff."));
+
+    let second = duplicate_subagent(dir.path(), &original).unwrap();
+    assert_eq!(second, dir.path().join("reviewer-copy-2.md"));
+}
+
+#[test]
+fn duplicate_adds_a_missing_name_and_keeps_long_names_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("demo.md");
+    fs::write(&original, "---\ndescription: d\n---\nbody").unwrap();
+    let copy = duplicate_subagent(dir.path(), &original).unwrap();
+    assert!(validate_source("demo-copy", &fs::read_to_string(copy).unwrap()).is_empty());
+
+    let name = duplicate_name(dir.path(), &"a".repeat(64));
+    assert!(is_valid_name(&name), "{name}");
+    assert!(name.ends_with("-copy"));
+}
+
+#[test]
+fn trash_moves_the_file_with_a_timestamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reviewer.md");
+    fs::write(&path, REVIEWER).unwrap();
+    let now = chrono::TimeZone::with_ymd_and_hms(&Local, 2026, 1, 2, 3, 4, 5).unwrap();
+    let trashed = trash_subagent(dir.path(), &path, now).unwrap();
+    assert_eq!(
+        trashed,
+        dir.path().join(".trash").join("reviewer-20260102T030405.md")
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&trashed).unwrap(), REVIEWER);
+    assert!(load_sources(dir.path()).unwrap().is_empty());
+
+    fs::write(&path, REVIEWER).unwrap();
+    let again = trash_subagent(dir.path(), &path, now).unwrap();
+    assert_eq!(
+        again,
+        dir.path()
+            .join(".trash")
+            .join("reviewer-20260102T030405-2.md")
+    );
+}

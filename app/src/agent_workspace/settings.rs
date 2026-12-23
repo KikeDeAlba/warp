@@ -150,6 +150,16 @@ define_settings_group!(AgentWorkspaceSettings, settings: [
         toml_path: "agent_workspace.subagents.targets",
         description: "Agent CLIs that receive the synced subagents.",
     },
+    max_parallel_subagents: AgentWorkspaceMaxParallelSubagents {
+        type: u32,
+        default: DEFAULT_MAX_PARALLEL_SUBAGENTS,
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agent_workspace.subagents.max_parallel",
+        description: "How many subagents an agent may run at once. Replaces {{max_parallel_subagents}} in RULES.md.",
+    },
     auto_sync: AgentWorkspaceAutoSync {
         type: bool,
         default: true,
@@ -161,6 +171,16 @@ define_settings_group!(AgentWorkspaceSettings, settings: [
         description: "Whether rules and subagents re-sync when their sources or accounts change.",
     },
 ]);
+
+pub const DEFAULT_MAX_PARALLEL_SUBAGENTS: u32 = 5;
+pub const MAX_PARALLEL_SUBAGENTS_RANGE: std::ops::RangeInclusive<u32> = 1..=20;
+
+pub fn clamp_max_parallel_subagents(value: u32) -> u32 {
+    value.clamp(
+        *MAX_PARALLEL_SUBAGENTS_RANGE.start(),
+        *MAX_PARALLEL_SUBAGENTS_RANGE.end(),
+    )
+}
 
 /// Parses a stored default account. Empty or invalid values mean the global login.
 pub fn parse_default_account(value: &str) -> Option<AccountName> {

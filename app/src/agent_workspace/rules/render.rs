@@ -12,6 +12,15 @@ static BLANK_RUNS: LazyLock<Regex> =
 static FRONTMATTER_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_-]+):\s*(.*)$").expect("valid frontmatter regex"));
 
+pub const MAX_PARALLEL_SUBAGENTS_PLACEHOLDER: &str = "{{max_parallel_subagents}}";
+
+pub fn substitute_placeholders(text: &str, max_parallel_subagents: u32) -> String {
+    text.replace(
+        MAX_PARALLEL_SUBAGENTS_PLACEHOLDER,
+        &max_parallel_subagents.to_string(),
+    )
+}
+
 /// An agent CLI a source file is rendered for. `::: agent` blocks name agents by
 /// [`RenderAgent::names`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
