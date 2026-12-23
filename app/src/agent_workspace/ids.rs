@@ -141,6 +141,17 @@ impl BuiltinAgent {
         self.executable()
     }
 
+    pub fn skip_permissions_flag(self) -> Option<&'static str> {
+        match self {
+            BuiltinAgent::Claude => Some("--allow-dangerously-skip-permissions"),
+            BuiltinAgent::Codex => Some("--dangerously-bypass-approvals-and-sandbox"),
+            BuiltinAgent::OpenCode => Some("--auto"),
+            BuiltinAgent::Cursor => Some("--force"),
+            BuiltinAgent::Antigravity => Some("--dangerously-skip-permissions"),
+            BuiltinAgent::Gemini => None,
+        }
+    }
+
     /// The variable that points this agent at an account, and the account subdirectory it
     /// points to. `None` means the agent only uses its global login.
     pub fn account_env(self) -> Option<(&'static str, &'static str)> {

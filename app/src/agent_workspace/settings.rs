@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use enum_iterator::Sequence;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,26 @@ define_settings_group!(AgentWorkspaceSettings, settings: [
         private: false,
         toml_path: "agent_workspace.agents.custom",
         description: "Custom agent CLIs offered in the new-tab menu.",
+    },
+    skip_permissions: AgentWorkspaceSkipPermissions {
+        type: HashMap<String, bool>,
+        default: HashMap::default(),
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agent_workspace.agents.skip_permissions",
+        description: "Per agent, whether it launches with its option to skip permission prompts. Missing agents default to true.",
+    },
+    extra_args: AgentWorkspaceExtraArgs {
+        type: HashMap<String, String>,
+        default: HashMap::default(),
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agent_workspace.agents.extra_args",
+        description: "Per agent, extra command-line arguments appended when it launches, split like a shell would.",
     },
     default_brains: AgentWorkspaceDefaultBrains {
         type: Vec<String>,

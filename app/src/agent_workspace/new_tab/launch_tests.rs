@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use super::*;
@@ -87,4 +87,95 @@ fn tab_title_includes_the_account_when_present() {
         "Claude Code — acme"
     );
     assert_eq!(tab_title("Claude Code", None), "Claude Code");
+}
+
+#[test]
+fn builtin_agents_skip_permissions_by_default() {
+    let args = launch_args(
+        &AgentId::Builtin(BuiltinAgent::Claude),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+
+    assert_eq!(args, vec!["--allow-dangerously-skip-permissions".to_owned()]);
+}
+
+#[test]
+fn skip_permissions_can_be_turned_off_per_agent() {
+    let skip = HashMap::from([("codex".to_owned(), false)]);
+
+    assert!(launch_args(&AgentId::Builtin(BuiltinAgent::Codex), &skip, &HashMap::new()).is_empty());
+    assert_eq!(
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::OpenCode),
+            &skip,
+            &HashMap::new()
+        ),
+        vec!["--auto".to_owned()]
+    );
+}
+
+#[test]
+fn agents_without_a_skip_flag_get_none() {
+    assert!(
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::Gemini),
+            &HashMap::new(),
+            &HashMap::new()
+        )
+        .is_empty()
+    );
+    assert!(
+        launch_args(
+            &AgentId::Custom("globex-bot".to_owned()),
+            &HashMap::new(),
+            &HashMap::new()
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn extra_args_are_split_like_a_shell_and_follow_the_skip_flag() {
+    let extra = HashMap::from([
+        ("claude".to_owned(), "--model opus --add-dir '/Users/demo/Acme Docs'".to_owned()),
+        ("custom:globex-bot".to_owned(), "--tui".to_owned()),
+    ]);
+
+    assert_eq!(
+        launch_args(&AgentId::Builtin(BuiltinAgent::Claude), &HashMap::new(), &extra),
+        vec![
+            "--allow-dangerously-skip-permissions".to_owned(),
+            "--model".to_owned(),
+            "opus".to_owned(),
+            "--add-dir".to_owned(),
+            "/Users/demo/Acme Docs".to_owned(),
+        ]
+    );
+    assert_eq!(
+        launch_args(&AgentId::Custom("globex-bot".to_owned()), &HashMap::new(), &extra),
+        vec!["--tui".to_owned()]
+    );
+}
+
+#[test]
+fn unparsable_extra_args_are_ignored() {
+    let extra = HashMap::from([("cursor".to_owned(), "--model 'unterminated".to_owned())]);
+
+    assert_eq!(
+        launch_args(&AgentId::Builtin(BuiltinAgent::Cursor), &HashMap::new(), &extra),
+        vec!["--force".to_owned()]
+    );
+}
+
+#[test]
+fn command_line_quotes_each_argument() {
+    assert_eq!(command_line("claude", &[]), "claude");
+    assert_eq!(
+        command_line(
+            "globex-bot --tui",
+            &["--name".to_owned(), "Acme Corp".to_owned(), "$HOME;rm".to_owned()]
+        ),
+        "globex-bot --tui --name 'Acme Corp' '$HOME;rm'"
+    );
 }
