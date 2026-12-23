@@ -526,8 +526,12 @@ impl BrainsPageView {
         if self.restarting {
             return;
         }
+        let Some(label) = configured_daemon_label(ctx) else {
+            self.show_toast(DAEMON_LABEL_MISSING.to_owned(), ToastFlavor::Error, ctx);
+            return;
+        };
         self.restarting = true;
-        ctx.spawn(gaze_status::restart_daemon(), |me, result, ctx| {
+        ctx.spawn(gaze_status::restart_daemon(label), |me, result, ctx| {
             me.restarting = false;
             match result {
                 Ok(()) => {
@@ -638,10 +642,6 @@ impl BrainsPageView {
         }
     }
 
-    fn known_brains(ctx: &AppContext) -> Vec<BrainName> {
-        if !ctx.has_singleton_model::<BrainsModel>() {
-            return Vec::new();
-        }
     fn sharing_snapshot(ctx: &AppContext) -> SharingSnapshot {
         if ctx.has_singleton_model::<BrainsModel>() {
             BrainsModel::as_ref(ctx).sharing_snapshot()
@@ -650,6 +650,10 @@ impl BrainsPageView {
         }
     }
 
+    fn known_brains(ctx: &AppContext) -> Vec<BrainName> {
+        if !ctx.has_singleton_model::<BrainsModel>() {
+            return Vec::new();
+        }
         BrainsModel::as_ref(ctx)
             .brains()
             .iter()
@@ -1109,16 +1113,26 @@ pub fn merge_report(
                 results.len(),
                 failed.join(", ")
             ),
+            false,
+        )
+    }
+}
+
+const DAEMON_LABEL_MISSING: &str = "Restart daemon is off: set agent_workspace.gaze.daemon_label to the launchd label of your gaze daemon.";
+
+fn configured_daemon_label(app: &AppContext) -> Option<String> {
+    if !app.has_singleton_model::<AgentWorkspaceSettings>() {
+        return None;
+    }
+    let settings = AgentWorkspaceSettings::as_ref(app);
+    gaze_status::daemon_label(settings.gaze_daemon_label.value()).map(str::to_owned)
+}
+
 pub(super) fn brain_sharing(app: &AppContext, brain: &BrainName) -> Sharing {
     if app.has_singleton_model::<BrainsModel>() {
         BrainsModel::as_ref(app).sharing(brain.as_str())
     } else {
         Sharing::Unknown
-    }
-}
-
-            false,
-        )
     }
 }
 
@@ -1192,6 +1206,7 @@ impl BrainListWidget {
             } else {
                 ButtonVariant::Secondary
             };
+            let marked = brain_sharing(app, &brain).destination_label(brain.as_str());
             let label = if mode.selected.contains(&brain) {
                 format!("{marked} (selected)")
             } else {
@@ -1214,7 +1229,6 @@ impl BrainListWidget {
         let mut buttons = Flex::row().with_spacing(8.);
         match &plan {
             Some((target, plan)) if !plan.sources.is_empty() => {
-            let marked = brain_sharing(app, &brain).destination_label(brain.as_str());
                 column.add_child(body_text(appearance, merge_summary(plan, target)));
                 let sharing = brain_sharing(app, target);
                 if let Some(message) = sharing.consent_message(target.as_str()) {
@@ -1466,12 +1480,13 @@ impl SettingsWidget for GazeDaemonWidget {
         &self,
         view: &BrainsPageView,
         appearance: &Appearance,
-        _app: &AppContext,
+        app: &AppContext,
     ) -> Box<dyn Element> {
         let mut column = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_spacing(6.)
             .with_child(render_sub_header(appearance, "gaze status", None));
+        let daemon_label = configured_daemon_label(app);
         match &view.status {
             StatusState::Unknown => {}
             StatusState::Loading => column.add_child(secondary_text(appearance, "Loading…")),
@@ -1514,11 +1529,14 @@ impl SettingsWidget for GazeDaemonWidget {
                     },
                     ButtonVariant::Secondary,
                     view.restart_button.clone(),
-                    (cfg!(target_os = "macos") && !view.restarting)
+                    (cfg!(target_os = "macos") && !view.restarting && daemon_label.is_some())
                         .then_some(BrainsPageAction::RestartDaemon),
                 ))
                 .finish(),
         );
+        if daemon_label.is_none() {
+            column.add_child(secondary_text(appearance, DAEMON_LABEL_MISSING));
+        }
         Container::new(column.finish())
             .with_margin_top(16.)
             .finish()
@@ -1574,6 +1592,9 @@ impl TypedActionView for BrainsPageView {
                 if let Some(mode) = self.merge.as_mut() {
                     mode.confirming = true;
                 }
+                if !matches!(self.status, StatusState::Loaded(_)) {
+                    self.load_status(ctx);
+                }
             }
             BrainsPageAction::ConfirmMerge => self.confirm_merge(ctx),
             BrainsPageAction::RefreshStatus => self.load_status(ctx),
@@ -1598,11 +1619,9 @@ impl TypedActionView for BrainsPageView {
                     label: note.title.clone().unwrap_or_else(|| note.id.clone()),
                     pending_id: note.id,
                 };
+                let sharing = Self::sharing_snapshot(ctx);
                 self.picker.update(ctx, |picker, ctx| {
                     picker.open(purpose, &known, &suggested, &sharing, ctx)
-                if !matches!(self.status, StatusState::Loaded(_)) {
-                    self.load_status(ctx);
-                }
                 });
             }
             BrainsPageAction::Discard(id) => {
@@ -1627,7 +1646,6 @@ impl View for BrainsPageView {
 
 impl SettingsPageMeta for BrainsPageView {
     fn section() -> SettingsSection {
-                let sharing = Self::sharing_snapshot(ctx);
         SettingsSection::WorkspaceBrains
     }
 

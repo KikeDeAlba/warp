@@ -4,7 +4,6 @@ use warpui::AppContext;
 use super::types::{GazeStatus, is_usage_error};
 use super::{GazeClient, GazeError};
 
-pub const DAEMON_LAUNCHD_LABEL: &str = "com.kikedealba.gaze";
 pub const LAUNCHCTL_PATH: &str = "/bin/launchctl";
 
 pub fn status_args() -> Vec<String> {
@@ -30,16 +29,21 @@ pub fn gaze_status(
     client.run(status_args(), ctx)
 }
 
-pub fn restart_daemon_args(uid: u32) -> Vec<String> {
+pub fn daemon_label(configured: &str) -> Option<&str> {
+    let label = configured.trim();
+    (!label.is_empty()).then_some(label)
+}
+
+pub fn restart_daemon_args(uid: u32, label: &str) -> Vec<String> {
     vec![
         "kickstart".to_owned(),
         "-k".to_owned(),
-        format!("gui/{uid}/{DAEMON_LAUNCHD_LABEL}"),
+        format!("gui/{uid}/{label}"),
     ]
 }
 
 #[cfg(target_os = "macos")]
-pub fn restart_daemon() -> BoxFuture<'static, Result<(), String>> {
+pub fn restart_daemon(label: String) -> BoxFuture<'static, Result<(), String>> {
     use std::process::Stdio;
 
     use command::r#async::Command;
@@ -48,7 +52,7 @@ pub fn restart_daemon() -> BoxFuture<'static, Result<(), String>> {
     let uid = nix::unistd::getuid().as_raw();
     async move {
         let status = Command::new(LAUNCHCTL_PATH)
-            .args(restart_daemon_args(uid))
+            .args(restart_daemon_args(uid, &label))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -69,7 +73,7 @@ pub fn restart_daemon() -> BoxFuture<'static, Result<(), String>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn restart_daemon() -> BoxFuture<'static, Result<(), String>> {
+pub fn restart_daemon(_label: String) -> BoxFuture<'static, Result<(), String>> {
     Box::pin(futures::future::ready(Err(
         "Restarting the gaze daemon is only supported on macOS".to_owned(),
     )))

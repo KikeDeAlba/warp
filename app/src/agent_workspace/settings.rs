@@ -150,6 +150,16 @@ define_settings_group!(AgentWorkspaceSettings, settings: [
         toml_path: "agent_workspace.gaze.path",
         description: "Path to the gaze executable. Empty resolves gaze in the shell PATH.",
     },
+    gaze_daemon_label: AgentWorkspaceGazeDaemonLabel {
+        type: String,
+        default: String::new(),
+        supported_platforms: SupportedPlatforms::DESKTOP,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "agent_workspace.gaze.daemon_label",
+        description: "launchd label of the gaze daemon, used by Restart daemon. Empty disables the button.",
+    },
     rules_targets: AgentWorkspaceRulesTargets {
         type: Vec<RulesTarget>,
         default: enum_iterator::all::<RulesTarget>().collect(),

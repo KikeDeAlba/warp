@@ -4,8 +4,8 @@ use crate::agent_workspace::gaze::types::{DaemonStatus, P2pPeer, P2pStatus};
 #[test]
 fn restart_targets_the_user_launchd_service() {
     assert_eq!(
-        restart_daemon_args(501),
-        vec!["kickstart", "-k", "gui/501/com.kikedealba.gaze"]
+        restart_daemon_args(1234, "com.example.gaze"),
+        vec!["kickstart", "-k", "gui/1234/com.example.gaze"]
     );
 }
 
@@ -95,4 +95,11 @@ exit 2
         stdin: None,
     }));
     assert!(is_status_unsupported(&result.unwrap_err()));
+}
+
+#[test]
+fn blank_daemon_label_disables_the_restart() {
+    assert_eq!(daemon_label(""), None);
+    assert_eq!(daemon_label("   "), None);
+    assert_eq!(daemon_label(" com.example.gaze "), Some("com.example.gaze"));
 }
