@@ -1,8 +1,14 @@
 use std::path::PathBuf;
 
 use settings::{Setting as _, ToggleableSetting as _};
+use warp_core::ui::theme::color::internal_colors;
+use warp_editor::editor::NavigationKey;
 use warp_errors::report_if_error;
-use warpui::elements::{Element, Flex, MouseStateHandle, ParentElement, Text};
+use warpui::elements::{
+    Border, ChildView, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container,
+    CornerRadius, CrossAxisAlignment, Element, Fill, Flex, MouseStateHandle, ParentElement,
+    Radius, ScrollbarWidth, Text, Wrap,
+};
 use warpui::keymap::ContextPredicate;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::UiComponent;
@@ -13,11 +19,15 @@ use warpui::{
 
 use super::{AgentWorkspacePageEvent, PageDescriptionWidget};
 use crate::agent_workspace;
-use crate::agent_workspace::rules::sync::display_path;
-use crate::agent_workspace::rules::targets::rules_target_label;
-use crate::agent_workspace::rules::{RulesSync, RulesSyncStatus, TargetOutcome};
+use crate::agent_workspace::rules::sync::{display_path, preview_managed_block, save_rules_source};
+use crate::agent_workspace::rules::targets::{render_agent_for, rules_target_label};
+use crate::agent_workspace::rules::{RulesSync, RulesSyncEvent, RulesSyncStatus, TargetOutcome};
 use crate::agent_workspace::settings::{AgentWorkspaceSettings, RulesTarget};
 use crate::appearance::Appearance;
+use crate::editor::{
+    EditorOptions, EditorView, EnterAction, EnterSettings, Event as EditorEvent,
+    PropagateAndNoOpNavigationKeys, TextOptions,
+};
 use crate::settings_view::settings_page::{
     CONTENT_FONT_SIZE, LocalOnlyIconState, MatchData, PageTitle, PageType, SettingsPageMeta,
     SettingsPageViewHandle, SettingsWidget, render_body_item,
@@ -30,9 +40,15 @@ pub const AUTO_SYNC_CONTEXT_FLAG: &str = "AgentWorkspace_AutoSync";
 /// Context flag present while rules are also written to the global CLI files.
 pub const RULES_INCLUDE_GLOBAL_CONTEXT_FLAG: &str = "AgentWorkspace_RulesIncludeGlobal";
 
+const RULES_EDITOR_HEIGHT: f32 = 520.;
+const RULES_PREVIEW_HEIGHT: f32 = 320.;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RulesPageAction {
     EditSource,
+    SaveSource,
+    RevertSource,
+    SetPreviewTarget(RulesTarget),
     SyncNow,
     ToggleAutoSync,
     ToggleIncludeGlobal,
@@ -41,6 +57,20 @@ pub enum RulesPageAction {
 
 pub struct RulesPageView {
     page: PageType<Self>,
+    editor: ViewHandle<EditorView>,
+    saved_text: Option<String>,
+    preview_target: RulesTarget,
+}
+
+pub(super) fn is_dirty(current: &str, saved: Option<&str>) -> bool {
+    current != saved.unwrap_or_default()
+}
+
+pub(super) fn preview_text(source: &str, target: RulesTarget, max_parallel: u32) -> String {
+    match preview_managed_block(source, render_agent_for(target), max_parallel) {
+        Ok(block) => block,
+        Err(err) => format!("This text can't be written: {err}"),
+    }
 }
 
 impl RulesPageView {
@@ -48,8 +78,50 @@ impl RulesPageView {
         if ctx.has_singleton_model::<RulesSync>() {
             let rules = RulesSync::handle(ctx);
             rules.update(ctx, |rules, ctx| rules.start(ctx));
-            ctx.subscribe_to_model(&rules, |_, _, _, ctx| ctx.notify());
+            ctx.subscribe_to_model(&rules, |me, _, event, ctx| {
+                if *event == RulesSyncEvent::Synced && !me.dirty(ctx) {
+                    me.load_source(ctx);
+                }
+                ctx.notify()
+            });
         }
+        let font_family = Appearance::as_ref(ctx).monospace_font_family();
+        let editor = ctx.add_typed_action_view(|ctx| {
+            let mut editor = EditorView::new(
+                EditorOptions {
+                    text: TextOptions {
+                        font_family_override: Some(font_family),
+                        ..Default::default()
+                    },
+                    soft_wrap: true,
+                    autogrow: true,
+                    propagate_and_no_op_vertical_navigation_keys:
+                        PropagateAndNoOpNavigationKeys::Always,
+                    supports_vim_mode: true,
+                    single_line: false,
+                    enter_settings: EnterSettings {
+                        shift_enter: EnterAction::InsertNewLineIfMultiLine,
+                        enter: EnterAction::InsertNewLineIfMultiLine,
+                        alt_enter: EnterAction::InsertNewLineIfMultiLine,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ctx,
+            );
+            editor.set_placeholder_text("# Rules", ctx);
+            editor
+        });
+        ctx.subscribe_to_view(&editor, |_, editor, event, ctx| match event {
+            EditorEvent::Edited(_) => ctx.notify(),
+            EditorEvent::Navigate(NavigationKey::Up) => {
+                editor.update(ctx, |editor, ctx| editor.move_up(ctx));
+            }
+            EditorEvent::Navigate(NavigationKey::Down) => {
+                editor.update(ctx, |editor, ctx| editor.move_down(ctx));
+            }
+            _ => {}
+        });
         if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
             ctx.subscribe_to_model(&AgentWorkspaceSettings::handle(ctx), |_, _, _, ctx| {
                 ctx.notify()
