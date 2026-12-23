@@ -191,3 +191,18 @@ fn builtin_and_unknown_custom_agents_have_no_extra_env() {
         BTreeMap::new()
     );
 }
+
+#[test]
+fn launch_modal_opens_for_brains_or_directory_choices() {
+    let spec = LaunchSpec::new(AgentId::Builtin(BuiltinAgent::Claude), None);
+    assert!(should_open_launch_modal(&spec, true, false));
+    assert!(should_open_launch_modal(&spec, false, true));
+    assert!(!should_open_launch_modal(&spec, false, false));
+
+    let chosen = LaunchSpec {
+        brains: Some(Vec::new()),
+        cwd: Some(std::path::PathBuf::from("/Users/demo/acme")),
+        ..spec
+    };
+    assert!(!should_open_launch_modal(&chosen, true, true));
+}

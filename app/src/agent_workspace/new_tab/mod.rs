@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use settings::Setting as _;
@@ -18,6 +19,7 @@ use crate::ui_components::icons::Icon;
 use crate::workspace::{Workspace, WorkspaceAction};
 
 pub mod brains_modal;
+pub mod directory;
 pub mod launch;
 
 const GLOBAL_ACCOUNT_LABEL: &str = "global";
@@ -27,6 +29,7 @@ pub struct LaunchSpec {
     pub agent: AgentId,
     pub account: Option<AccountName>,
     pub brains: Option<Vec<BrainName>>,
+    pub cwd: Option<PathBuf>,
 }
 
 impl LaunchSpec {
@@ -35,6 +38,7 @@ impl LaunchSpec {
             agent,
             account,
             brains: None,
+            cwd: None,
         }
     }
 }
@@ -143,8 +147,14 @@ pub fn open_chooser(workspace: &mut Workspace, ctx: &mut ViewContext<Workspace>)
     workspace.toggle_tab_configs_menu(ctx);
 }
 
-/// Asks which brains the tab starts with when gaze knows brains or defaults are set; otherwise
-/// launches right away with no memory.
+pub fn should_open_launch_modal(
+    spec: &LaunchSpec,
+    offers_brains: bool,
+    ask_directory: bool,
+) -> bool {
+    (spec.brains.is_none() && offers_brains) || (spec.cwd.is_none() && ask_directory)
+}
+
 pub fn choose_brains_and_launch(
     workspace: &mut Workspace,
     spec: &LaunchSpec,
@@ -156,11 +166,24 @@ pub fn choose_brains_and_launch(
         Vec::new()
     };
     let defaults = default_binding(ctx).brains;
-    if spec.brains.is_some() || (known.is_empty() && defaults.is_empty()) {
+    let offers_brains = spec.brains.is_none() && !(known.is_empty() && defaults.is_empty());
+    let ask_directory = spec.cwd.is_none()
+        && ctx.has_singleton_model::<AgentWorkspaceSettings>()
+        && *AgentWorkspaceSettings::as_ref(ctx)
+            .launch_ask_directory
+            .value();
+    if !should_open_launch_modal(spec, offers_brains, ask_directory) {
         handle(workspace, spec, ctx);
         return;
     }
-    workspace.open_agent_workspace_brains_modal(spec.clone(), &known, &defaults, ctx);
+    let request = brains_modal::LaunchRequest {
+        spec: spec.clone(),
+        known: if offers_brains { known } else { Vec::new() },
+        defaults: if offers_brains { defaults } else { Vec::new() },
+        offers_brains,
+        ask_directory,
+    };
+    workspace.open_agent_workspace_brains_modal(request, ctx);
 }
 
 pub fn handle(workspace: &mut Workspace, spec: &LaunchSpec, ctx: &mut ViewContext<Workspace>) {

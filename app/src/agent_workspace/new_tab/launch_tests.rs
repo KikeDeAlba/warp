@@ -48,6 +48,7 @@ fn custom_agent_template_carries_extra_env_and_chosen_brains() {
         agent: AgentId::Custom("globex-bot".to_owned()),
         account: None,
         brains: Some(vec![BrainName::new("globex").expect("valid brain name")]),
+        cwd: None,
     };
     let extra_env = BTreeMap::from([("GLOBEX_MODE".to_owned(), "demo".to_owned())]);
 
@@ -87,4 +88,24 @@ fn tab_title_includes_the_account_when_present() {
         "Claude Code — acme"
     );
     assert_eq!(tab_title("Claude Code", None), "Claude Code");
+}
+
+#[test]
+fn chosen_directory_overrides_the_startup_directory() {
+    let spec = LaunchSpec {
+        cwd: Some(PathBuf::from("/Users/demo/acme")),
+        ..LaunchSpec::new(AgentId::Builtin(BuiltinAgent::Codex), None)
+    };
+
+    let template = pane_template(
+        "codex",
+        &spec,
+        Some(PathBuf::from("/Users/demo")),
+        BTreeMap::new(),
+    );
+
+    let PaneTemplateType::PaneTemplate { cwd, .. } = template else {
+        panic!("expected a leaf pane template");
+    };
+    assert_eq!(cwd, PathBuf::from("/Users/demo/acme"));
 }
