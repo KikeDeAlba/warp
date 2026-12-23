@@ -1195,7 +1195,7 @@ impl BrainListWidget {
                         "Merge…",
                         ButtonVariant::Accent,
                         view.merge_review_button.clone(),
-                        None,
+                        None::<BrainsPageAction>,
                     ));
                 } else if mode.confirming {
                     column.add_child(body_text(
@@ -1224,7 +1224,7 @@ impl BrainListWidget {
                 "Merge…",
                 ButtonVariant::Accent,
                 view.merge_review_button.clone(),
-                None,
+                None::<BrainsPageAction>,
             )),
         }
         buttons.add_child(render_button(
