@@ -116,7 +116,8 @@ fn builtin_agents_skip_permissions_by_default() {
         &AgentId::Builtin(BuiltinAgent::Claude),
         &HashMap::new(),
         &HashMap::new(),
-    );
+    )
+    .unwrap();
 
     assert_eq!(
         args,
@@ -134,6 +135,7 @@ fn skip_permissions_can_be_turned_off_per_agent() {
             &skip,
             &HashMap::new()
         )
+        .unwrap()
         .is_empty()
     );
     assert_eq!(
@@ -141,7 +143,8 @@ fn skip_permissions_can_be_turned_off_per_agent() {
             &AgentId::Builtin(BuiltinAgent::OpenCode),
             &skip,
             &HashMap::new()
-        ),
+        )
+        .unwrap(),
         vec!["--auto".to_owned()]
     );
 }
@@ -154,6 +157,7 @@ fn agents_without_a_skip_flag_get_none() {
             &HashMap::new(),
             &HashMap::new()
         )
+        .unwrap()
         .is_empty()
     );
     assert!(
@@ -162,6 +166,7 @@ fn agents_without_a_skip_flag_get_none() {
             &HashMap::new(),
             &HashMap::new()
         )
+        .unwrap()
         .is_empty()
     );
 }
@@ -181,7 +186,8 @@ fn extra_args_are_split_like_a_shell_and_follow_the_skip_flag() {
             &AgentId::Builtin(BuiltinAgent::Claude),
             &HashMap::new(),
             &extra
-        ),
+        )
+        .unwrap(),
         vec![
             "--allow-dangerously-skip-permissions".to_owned(),
             "--model".to_owned(),
@@ -195,23 +201,24 @@ fn extra_args_are_split_like_a_shell_and_follow_the_skip_flag() {
             &AgentId::Custom("globex-bot".to_owned()),
             &HashMap::new(),
             &extra
-        ),
+        )
+        .unwrap(),
         vec!["--tui".to_owned()]
     );
 }
 
 #[test]
-fn unparsable_extra_args_are_ignored() {
+fn unparsable_extra_args_block_the_launch() {
     let extra = HashMap::from([("cursor".to_owned(), "--model 'unterminated".to_owned())]);
 
-    assert_eq!(
-        launch_args(
-            &AgentId::Builtin(BuiltinAgent::Cursor),
-            &HashMap::new(),
-            &extra
-        ),
-        vec!["--force".to_owned()]
-    );
+    let error = launch_args(
+        &AgentId::Builtin(BuiltinAgent::Cursor),
+        &HashMap::new(),
+        &extra,
+    )
+    .unwrap_err();
+    assert!(error.contains("cursor"), "{error}");
+    assert!(error.contains("extra arguments"), "{error}");
 }
 
 #[test]
@@ -251,7 +258,7 @@ fn every_builtin_harness_gets_its_own_default_argv() {
     ];
     for (agent, flags) in expected {
         assert_eq!(
-            launch_args(&AgentId::Builtin(agent), &HashMap::new(), &HashMap::new()),
+            launch_args(&AgentId::Builtin(agent), &HashMap::new(), &HashMap::new()).unwrap(),
             flags,
             "{agent:?}"
         );
@@ -266,7 +273,7 @@ fn turning_skip_permissions_off_keeps_only_the_extra_args_for_each_harness() {
         let extra = HashMap::from([(id.to_string(), "--profile acme".to_owned())]);
 
         assert_eq!(
-            launch_args(&id, &skip, &extra),
+            launch_args(&id, &skip, &extra).unwrap(),
             vec!["--profile".to_owned(), "acme".to_owned()],
             "{agent:?}"
         );
@@ -282,7 +289,8 @@ fn extra_args_for_one_harness_never_leak_into_another() {
             &AgentId::Builtin(BuiltinAgent::Claude),
             &HashMap::new(),
             &extra
-        ),
+        )
+        .unwrap(),
         vec!["--allow-dangerously-skip-permissions".to_owned()]
     );
 }
@@ -297,7 +305,8 @@ fn hostile_extra_args_stay_one_quoted_word_each_on_the_command_line() {
         &AgentId::Builtin(BuiltinAgent::Claude),
         &HashMap::new(),
         &extra,
-    );
+    )
+    .unwrap();
 
     assert_eq!(args.len(), 3);
     assert_eq!(args[2], "Acme; rm -rf / $(whoami) `id` 'x'");

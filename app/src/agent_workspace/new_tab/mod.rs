@@ -17,7 +17,8 @@ use crate::menu::{MenuItem, MenuItemFields};
 use crate::pane_group::PanesLayout;
 use crate::terminal::session_settings::NewSessionSource;
 use crate::ui_components::icons::Icon;
-use crate::workspace::{Workspace, WorkspaceAction};
+use crate::view_components::DismissibleToast;
+use crate::workspace::{ToastStack, Workspace, WorkspaceAction};
 
 pub mod brains_modal;
 pub mod directory;
@@ -298,11 +299,24 @@ pub fn handle(workspace: &mut Workspace, spec: &LaunchSpec, ctx: &mut ViewContex
     };
     let settings = AgentWorkspaceSettings::as_ref(ctx);
     let extra_env = custom_agent_env(&spec.agent, settings.custom_agents.value());
-    let args = launch::launch_args(
+    let args = match launch::launch_args(
         &spec.agent,
         settings.skip_permissions.value(),
         settings.extra_args.value(),
-    );
+    ) {
+        Ok(args) => args,
+        Err(message) => {
+            log::warn!(
+                "Not launching agent {}: unparsable extra arguments",
+                spec.agent
+            );
+            let window_id = ctx.window_id();
+            ToastStack::handle(ctx).update(ctx, |stack, ctx| {
+                stack.add_ephemeral_toast(DismissibleToast::error(message), window_id, ctx);
+            });
+            return;
+        }
+    };
     let command = launch::command_line(&launcher.command, &args);
     let cwd = workspace.get_new_tab_startup_directory(
         NewSessionSource::Tab,

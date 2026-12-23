@@ -34,7 +34,7 @@ pub fn launch_args(
     agent: &AgentId,
     skip_permissions: &HashMap<String, bool>,
     extra_args: &HashMap<String, String>,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let key = agent.to_string();
     let mut args = Vec::new();
     if let AgentId::Builtin(builtin) = agent
@@ -44,12 +44,12 @@ pub fn launch_args(
         args.push(flag.to_owned());
     }
     if let Some(extra) = extra_args.get(&key) {
-        match shell_words::split(extra) {
-            Ok(words) => args.extend(words),
-            Err(err) => log::warn!("Ignoring unparsable extra arguments for agent {key}: {err}"),
-        }
+        let words = shell_words::split(extra).map_err(|err| {
+            format!("Could not launch {key}: its extra arguments are not valid ({err}). Fix them in Settings > Agents.")
+        })?;
+        args.extend(words);
     }
-    args
+    Ok(args)
 }
 
 pub fn command_line(command: &str, args: &[String]) -> String {
