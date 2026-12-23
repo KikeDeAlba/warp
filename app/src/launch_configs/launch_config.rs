@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::agent_workspace::session::PaneWorkspaceSpec;
 use crate::app_state::{
     AppState, LeafContents, PaneNodeSnapshot, SplitDirection as StateSplitDirection,
     TabGroupSnapshot, TabSnapshot, WindowSnapshot,
@@ -203,6 +204,9 @@ pub enum PaneTemplateType {
         /// Sourced from the `shell` field of a tab config pane node.
         #[serde(skip_serializing_if = "Option::is_none", default)]
         shell: Option<String>,
+        /// Agent workspace launch intent (account, agent, brains) for this pane.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        workspace: Option<PaneWorkspaceSpec>,
     },
     PaneBranchTemplate {
         split_direction: SplitDirection,
@@ -241,6 +245,7 @@ impl TryFrom<PaneNodeSnapshot> for PaneTemplateType {
                     is_focused: Some(leaf.is_focused),
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 }),
                 // Currently, notebook panes cannot be saved in launch configurations.
                 LeafContents::Notebook(_)
@@ -392,6 +397,7 @@ pub fn make_mock_single_window_launch_config() -> LaunchConfig {
                         commands: vec!["echo test_command".into()],
                         pane_mode: PaneMode::Terminal,
                         shell: None,
+                        workspace: None,
                     },
                     commands: Vec::new(),
                     color: None,
@@ -405,6 +411,7 @@ pub fn make_mock_single_window_launch_config() -> LaunchConfig {
                         commands: vec!["echo test_command_on_another_tab".into()],
                         pane_mode: PaneMode::Terminal,
                         shell: None,
+                        workspace: None,
                     },
                     commands: Vec::new(),
                     color: None,

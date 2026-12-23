@@ -2,6 +2,12 @@ use std::path::PathBuf;
 
 use about_page::AboutPageView;
 use agent_profiles_page::{AgentProfilesPageAction, AgentProfilesPageEvent, AgentProfilesPageView};
+use agent_workspace::AgentWorkspacePageEvent;
+use agent_workspace::accounts_page::{AccountsPageAction, AccountsPageView};
+use agent_workspace::agents_page::{AgentsPageAction, AgentsPageView};
+use agent_workspace::brains_page::{BrainsPageAction, BrainsPageView};
+use agent_workspace::rules_page::{RulesPageAction, RulesPageView};
+use agent_workspace::subagents_page::{SubagentsPageAction, SubagentsPageView};
 use appearance_page::{AppearancePageAction, AppearanceSettingsPageView};
 use billing_and_usage_dispatch::BillingAndUsageDispatchView;
 use billing_and_usage_page::BillingAndUsagePageEvent;
@@ -79,6 +85,7 @@ mod about_page;
 mod admin_actions;
 mod agent_assisted_environment_modal;
 mod agent_profiles_page;
+pub mod agent_workspace;
 mod ai_shared;
 mod appearance_page;
 mod billing_and_usage;
@@ -298,6 +305,7 @@ pub enum SettingsViewEvent {
     OpenMCPServerCollection,
     OpenCustomRouterEditor(Option<CustomModelRouter>),
     OpenCustomRouterFile(PathBuf),
+    OpenAgentWorkspaceFile(PathBuf),
     OpenExecutionProfileEditor(ExecutionProfileId),
     OpenLspLogs {
         log_path: PathBuf,
@@ -336,6 +344,12 @@ pub enum SettingsSection {
     // ── Cloud platform umbrella subpages ──
     CloudEnvironments,
     WarpCloudAgentAPIKeys,
+    // ── Agent workspace umbrella subpages ──
+    WorkspaceAccounts,
+    WorkspaceAgents,
+    WorkspaceBrains,
+    WorkspaceRules,
+    WorkspaceSubagents,
 }
 
 use std::fmt::{self, Display};
@@ -359,6 +373,11 @@ impl Display for SettingsSection {
             SettingsSection::EditorAndCodeReview => write!(f, "Editor and Code Review"),
             SettingsSection::CloudEnvironments => write!(f, "Environments"),
             SettingsSection::WarpCloudAgentAPIKeys => write!(f, "API keys"),
+            SettingsSection::WorkspaceAccounts => write!(f, "Accounts"),
+            SettingsSection::WorkspaceAgents => write!(f, "Agents"),
+            SettingsSection::WorkspaceBrains => write!(f, "Brains"),
+            SettingsSection::WorkspaceRules => write!(f, "Rules"),
+            SettingsSection::WorkspaceSubagents => write!(f, "Subagents"),
             _ => write!(f, "{self:?}"),
         }
     }
@@ -404,6 +423,11 @@ impl SettingsSection {
             // Keeps the "Oz" spelling the slug was seeded from; only the
             // Display label above dropped it.
             Self::WarpCloudAgentAPIKeys => "Oz Cloud API Keys",
+            Self::WorkspaceAccounts => "Accounts",
+            Self::WorkspaceAgents => "Agents",
+            Self::WorkspaceBrains => "Brains",
+            Self::WorkspaceRules => "Rules",
+            Self::WorkspaceSubagents => "Subagents",
         }
     }
 
@@ -414,6 +438,17 @@ impl SettingsSection {
     /// here, at the boundary, rather than becoming sections of their own. That
     /// keeps every `SettingsSection` value a real nav target, so no caller has
     /// to remember to normalize one before navigating.
+    pub fn is_agent_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::WorkspaceAccounts
+                | Self::WorkspaceAgents
+                | Self::WorkspaceBrains
+                | Self::WorkspaceRules
+                | Self::WorkspaceSubagents
+        )
+    }
+
     pub fn from_slug(slug: &str) -> Option<Self> {
         let section = match slug {
             "About" => Self::About,
@@ -442,6 +477,11 @@ impl SettingsSection {
             "Editor and Code Review" | "EditorAndCodeReview" => Self::EditorAndCodeReview,
             "Environments" | "CloudEnvironments" => Self::CloudEnvironments,
             "Oz Cloud API Keys" | "OzCloudAPIKeys" => Self::WarpCloudAgentAPIKeys,
+            "Accounts" => Self::WorkspaceAccounts,
+            "Agents" => Self::WorkspaceAgents,
+            "Brains" => Self::WorkspaceBrains,
+            "Rules" => Self::WorkspaceRules,
+            "Subagents" => Self::WorkspaceSubagents,
             _ => return None,
         };
         Some(section)
@@ -692,6 +732,11 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
     code_indexing_page::init_actions_from_parent_view(app, context, builder);
     code_editor_review_page::init_actions_from_parent_view(app, context, builder);
     warp_drive_page::init_actions_from_parent_view(app, context, builder);
+    agent_workspace::accounts_page::init_actions_from_parent_view(app, context, builder);
+    agent_workspace::agents_page::init_actions_from_parent_view(app, context, builder);
+    agent_workspace::brains_page::init_actions_from_parent_view(app, context, builder);
+    agent_workspace::rules_page::init_actions_from_parent_view(app, context, builder);
+    agent_workspace::subagents_page::init_actions_from_parent_view(app, context, builder);
 
     if ChannelState::enable_debug_features() || cfg!(windows) {
         ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
@@ -1001,6 +1046,11 @@ pub enum SettingsAction {
     EditorAndCodeReview(EditorAndCodeReviewPageAction),
     WarpDrive(warp_drive_page::WarpDriveSettingsPageAction),
     WarpifyPageToggle(WarpifyPageAction),
+    WorkspaceAccounts(AccountsPageAction),
+    WorkspaceAgents(AgentsPageAction),
+    WorkspaceBrains(BrainsPageAction),
+    WorkspaceRules(RulesPageAction),
+    WorkspaceSubagents(SubagentsPageAction),
     Tab,
     Split(Direction),
     ToggleMaximizePane,
@@ -1166,6 +1216,11 @@ macro_rules! update_page {
             SettingsPageViewHandle::BillingAndUsage(handle) => $ctx.update_view(handle, $update),
             SettingsPageViewHandle::MCPServers(handle) => $ctx.update_view(handle, $update),
             SettingsPageViewHandle::WarpDrive(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::WorkspaceAccounts(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::WorkspaceAgents(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::WorkspaceBrains(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::WorkspaceRules(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::WorkspaceSubagents(handle) => $ctx.update_view(handle, $update),
         }
     };
 }
@@ -1262,6 +1317,28 @@ impl SettingsView {
         let cli_agents_page_handle = ctx.add_typed_action_view(CLIAgentsPageView::new);
         ctx.subscribe_to_view(&cli_agents_page_handle, |me, _, event, ctx| {
             me.handle_cli_agents_page_event(event, ctx);
+        });
+
+        // Agent workspace pages
+        let workspace_accounts_page_handle = ctx.add_typed_action_view(AccountsPageView::new);
+        ctx.subscribe_to_view(&workspace_accounts_page_handle, |me, _, event, ctx| {
+            me.handle_agent_workspace_page_event(event, ctx);
+        });
+        let workspace_agents_page_handle = ctx.add_typed_action_view(AgentsPageView::new);
+        ctx.subscribe_to_view(&workspace_agents_page_handle, |me, _, event, ctx| {
+            me.handle_agent_workspace_page_event(event, ctx);
+        });
+        let workspace_brains_page_handle = ctx.add_typed_action_view(BrainsPageView::new);
+        ctx.subscribe_to_view(&workspace_brains_page_handle, |me, _, event, ctx| {
+            me.handle_agent_workspace_page_event(event, ctx);
+        });
+        let workspace_rules_page_handle = ctx.add_typed_action_view(RulesPageView::new);
+        ctx.subscribe_to_view(&workspace_rules_page_handle, |me, _, event, ctx| {
+            me.handle_agent_workspace_page_event(event, ctx);
+        });
+        let workspace_subagents_page_handle = ctx.add_typed_action_view(SubagentsPageView::new);
+        ctx.subscribe_to_view(&workspace_subagents_page_handle, |me, _, event, ctx| {
+            me.handle_agent_workspace_page_event(event, ctx);
         });
 
         // Environments page
@@ -1378,6 +1455,11 @@ impl SettingsView {
             SettingsPage::new(agent_profiles_page_handle),
             SettingsPage::new(knowledge_page_handle),
             SettingsPage::new(cli_agents_page_handle),
+            SettingsPage::new(workspace_accounts_page_handle),
+            SettingsPage::new(workspace_agents_page_handle),
+            SettingsPage::new(workspace_brains_page_handle),
+            SettingsPage::new(workspace_rules_page_handle),
+            SettingsPage::new(workspace_subagents_page_handle),
             billing_and_usage_page,
             SettingsPage::new(code_indexing_page_handle),
             SettingsPage::new(editor_review_page_handle),
@@ -1444,6 +1526,26 @@ impl SettingsView {
             SettingsNavItem::Page(SettingsSection::About),
         ];
 
+        if crate::agent_workspace::is_enabled() {
+            let agents_index = nav_items
+                .iter()
+                .position(|item| matches!(item, SettingsNavItem::Umbrella(u) if u.contains(SettingsSection::WarpAgent)))
+                .map_or(nav_items.len(), |index| index + 1);
+            nav_items.insert(
+                agents_index,
+                SettingsNavItem::Umbrella(SettingsUmbrella::new(
+                    "Agent workspace",
+                    vec![
+                        SettingsSection::WorkspaceAccounts,
+                        SettingsSection::WorkspaceAgents,
+                        SettingsSection::WorkspaceBrains,
+                        SettingsSection::WorkspaceRules,
+                        SettingsSection::WorkspaceSubagents,
+                    ],
+                )),
+            );
+        }
+
         if FeatureFlag::WarpControlCli.is_enabled() {
             let shared_blocks_index = nav_items
                 .iter()
@@ -1459,6 +1561,11 @@ impl SettingsView {
 
         let initial_page = match page {
             Some(SettingsSection::Scripting) if !FeatureFlag::WarpControlCli.is_enabled() => {
+                SettingsSection::Account
+            }
+            Some(section)
+                if section.is_agent_workspace() && !crate::agent_workspace::is_enabled() =>
+            {
                 SettingsSection::Account
             }
             other => other.unwrap_or_default(),
@@ -1983,6 +2090,25 @@ impl SettingsView {
         }
     }
 
+    fn handle_agent_workspace_page_event(
+        &mut self,
+        event: &AgentWorkspacePageEvent,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        match event {
+            AgentWorkspacePageEvent::FocusModal => ctx.focus(&self.search_editor),
+            AgentWorkspacePageEvent::OpenFile(path) => {
+                ctx.emit(SettingsViewEvent::OpenAgentWorkspaceFile(path.clone()));
+            }
+            AgentWorkspacePageEvent::ShowToast { message, flavor } => {
+                ctx.emit(SettingsViewEvent::ShowToast {
+                    message: message.clone(),
+                    flavor: *flavor,
+                })
+            }
+        }
+    }
+
     fn handle_cli_agents_page_event(
         &mut self,
         event: &CLIAgentsPageEvent,
@@ -2135,6 +2261,11 @@ impl SettingsView {
             SettingsPageViewHandle::CodeIndexing(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::EditorAndCodeReview(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::WarpDrive(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::WorkspaceAccounts(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::WorkspaceAgents(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::WorkspaceBrains(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::WorkspaceRules(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::WorkspaceSubagents(v) => v.as_ref(app).should_render(app),
         }
     }
 
@@ -2365,6 +2496,12 @@ impl SettingsView {
                 view.read(app, |view, _| view.get_modal_content(app))
             }
             SettingsPageViewHandle::Teams(view) => {
+                view.read(app, |view, _| view.get_modal_content())
+            }
+            SettingsPageViewHandle::WorkspaceAccounts(view) => {
+                view.read(app, |view, _| view.get_modal_content())
+            }
+            SettingsPageViewHandle::WorkspaceAgents(view) => {
                 view.read(app, |view, _| view.get_modal_content())
             }
             _ => None,
@@ -2794,6 +2931,51 @@ impl TypedActionView for SettingsView {
                 {
                     view.update(ctx, |view, ctx| {
                         view.handle_action(knowledge_action, ctx);
+                    })
+                }
+            }
+            SettingsAction::WorkspaceAccounts(action) => {
+                if let Some(page) = self.settings_page(SettingsSection::WorkspaceAccounts)
+                    && let SettingsPageViewHandle::WorkspaceAccounts(view) = &page.view_handle
+                {
+                    view.update(ctx, |view, ctx| {
+                        view.handle_action(action, ctx);
+                    })
+                }
+            }
+            SettingsAction::WorkspaceAgents(action) => {
+                if let Some(page) = self.settings_page(SettingsSection::WorkspaceAgents)
+                    && let SettingsPageViewHandle::WorkspaceAgents(view) = &page.view_handle
+                {
+                    view.update(ctx, |view, ctx| {
+                        view.handle_action(action, ctx);
+                    })
+                }
+            }
+            SettingsAction::WorkspaceBrains(action) => {
+                if let Some(page) = self.settings_page(SettingsSection::WorkspaceBrains)
+                    && let SettingsPageViewHandle::WorkspaceBrains(view) = &page.view_handle
+                {
+                    view.update(ctx, |view, ctx| {
+                        view.handle_action(action, ctx);
+                    })
+                }
+            }
+            SettingsAction::WorkspaceRules(action) => {
+                if let Some(page) = self.settings_page(SettingsSection::WorkspaceRules)
+                    && let SettingsPageViewHandle::WorkspaceRules(view) = &page.view_handle
+                {
+                    view.update(ctx, |view, ctx| {
+                        view.handle_action(action, ctx);
+                    })
+                }
+            }
+            SettingsAction::WorkspaceSubagents(action) => {
+                if let Some(page) = self.settings_page(SettingsSection::WorkspaceSubagents)
+                    && let SettingsPageViewHandle::WorkspaceSubagents(view) = &page.view_handle
+                {
+                    view.update(ctx, |view, ctx| {
+                        view.handle_action(action, ctx);
                     })
                 }
             }

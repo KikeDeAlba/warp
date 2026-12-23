@@ -118,6 +118,7 @@ mod workspaces;
 // in the warp::integration_testing::assertions module (or a sub-module).  These
 // functions will allow us to keep types internal to this crate and expose a
 // simpler API for integration tests to consume.
+pub mod agent_workspace;
 pub mod ai_assistant;
 pub mod appearance;
 pub mod channel;
@@ -2520,6 +2521,7 @@ pub(crate) fn initialize_app(
         // `LocalShellState` is available to capture it.
         HookRuntime::install_command_runner(ctx);
     }
+    agent_workspace::init(ctx);
 
     // In a sandboxed Oz runner, mint IAP tokens by self-minting via Workload
     // Identity Federation (impersonating the IAP access service account). Gated

@@ -104,6 +104,7 @@ fn test_config_from_snapshot_flattens_single_pane() {
                         shell_launch_data: None,
                         input_config: None,
                         llm_model_override: None,
+                        agent_workspace: None,
                         active_profile_id: None,
                         conversation_ids_to_restore: vec![],
                         active_conversation_id: None,
@@ -122,6 +123,7 @@ fn test_config_from_snapshot_flattens_single_pane() {
             commands: vec![],
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         },
     )
 }
@@ -144,6 +146,7 @@ fn test_config_from_snapshot_filters_panes() {
                         shell_launch_data: None,
                         input_config: None,
                         llm_model_override: None,
+                        agent_workspace: None,
                         active_profile_id: None,
                         conversation_ids_to_restore: vec![],
                         active_conversation_id: None,
@@ -174,6 +177,7 @@ fn test_config_from_snapshot_filters_panes() {
                         shell_launch_data: None,
                         input_config: None,
                         llm_model_override: None,
+                        agent_workspace: None,
                         active_profile_id: None,
                         conversation_ids_to_restore: vec![],
                         active_conversation_id: None,
@@ -195,6 +199,7 @@ fn test_config_from_snapshot_filters_panes() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     is_focused: Some(false),
@@ -202,6 +207,7 @@ fn test_config_from_snapshot_filters_panes() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ]
         }
@@ -258,6 +264,7 @@ windows:
             is_focused: None,
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         }
     );
 }
@@ -295,6 +302,7 @@ windows:
                     is_focused: Some(false),
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     cwd: PathBuf::from("/tmp/right"),
@@ -304,6 +312,7 @@ windows:
                     is_focused: Some(true),
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ],
         }
@@ -343,6 +352,7 @@ windows:
                     is_focused: None,
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     cwd: PathBuf::from("/tmp/right"),
@@ -350,6 +360,7 @@ windows:
                     is_focused: None,
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ],
         }
@@ -380,6 +391,7 @@ fn test_config_with_active_tab_index() {
                                 shell_launch_data: None,
                                 input_config: None,
                                 llm_model_override: None,
+                                agent_workspace: None,
                                 active_profile_id: None,
                                 conversation_ids_to_restore: vec![],
                                 active_conversation_id: None,
@@ -447,6 +459,7 @@ fn test_config_with_active_tab_index_and_filtered_tabs() {
                                 shell_launch_data: None,
                                 input_config: None,
                                 llm_model_override: None,
+                                agent_workspace: None,
                                 active_profile_id: None,
                                 conversation_ids_to_restore: vec![],
                                 active_conversation_id: None,
@@ -490,6 +503,7 @@ fn test_config_with_active_tab_being_filtered() {
                                 shell_launch_data: None,
                                 input_config: None,
                                 llm_model_override: None,
+                                agent_workspace: None,
                                 active_profile_id: None,
                                 conversation_ids_to_restore: vec![],
                                 active_conversation_id: None,
@@ -552,6 +566,7 @@ fn terminal_tab(cwd: &str, group_id: Option<TabGroupId>) -> TabSnapshot {
                 shell_launch_data: None,
                 input_config: None,
                 llm_model_override: None,
+                agent_workspace: None,
                 active_profile_id: None,
                 conversation_ids_to_restore: vec![],
                 active_conversation_id: None,
@@ -685,6 +700,7 @@ fn tab_in_group(group: Option<usize>) -> TabTemplate {
             is_focused: None,
             pane_mode: PaneMode::Terminal,
             shell: None,
+            workspace: None,
         },
         commands: vec![],
         color: None,

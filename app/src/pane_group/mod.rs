@@ -175,7 +175,7 @@ use crate::workspace::{
     self, CommandSearchOptions, PaneViewLocator, TabBarLocation, WorkspaceAction,
 };
 use crate::workspaces::user_workspaces::{ResolvedTeamScope, UserWorkspaces};
-use crate::{cmd_or_ctrl_shift, send_telemetry_from_ctx};
+use crate::{agent_workspace, cmd_or_ctrl_shift, send_telemetry_from_ctx};
 
 mod ambient_pane_restoration;
 pub(crate) mod child_agent;
@@ -1374,6 +1374,7 @@ impl PaneGroup {
                 is_focused,
                 pane_mode,
                 shell,
+                workspace,
             } => {
                 let uuid = Uuid::new_v4();
 
@@ -1395,7 +1396,7 @@ impl PaneGroup {
                         // Use cwd from the template iff such path exists, otherwise None
                         // TODO(CORE-3187): On Windows, support WSL directory restoration.
                         Some(cwd).filter(|p| p.exists()),
-                        HashMap::new(),
+                        agent_workspace::session::bind_pane_spec(uuid.as_bytes(), workspace, ctx),
                         uuid.as_bytes(),
                         IsSharedSessionCreator::No,
                         resources,
@@ -1694,6 +1695,11 @@ impl PaneGroup {
                             },
                         )
                 };
+                agent_workspace::brains::lifecycle::restore_pane_binding(
+                    uuid.0.as_slice(),
+                    terminal_snapshot.agent_workspace.as_deref(),
+                    ctx,
+                );
                 let (terminal_view, terminal_manager) = PaneGroup::create_session(
                     startup_directory,
                     HashMap::new(),
@@ -2184,6 +2190,7 @@ impl PaneGroup {
                             shell_launch_data: None,
                             input_config: Some(InputConfig::new(app)),
                             llm_model_override: None,
+                            agent_workspace: None,
                             active_profile_id: None,
                             conversation_ids_to_restore: Vec::new(),
                             active_conversation_id: None,
@@ -2242,6 +2249,13 @@ impl PaneGroup {
     pub fn active_session_id(&self, ctx: &AppContext) -> Option<TerminalPaneId> {
         self.focus_state
             .read(ctx, |state, _| state.active_session_id())
+    }
+
+    /// The persisted uuid of the active terminal pane.
+    pub fn active_session_uuid(&self, ctx: &AppContext) -> Option<Vec<u8>> {
+        self.active_session_id(ctx)
+            .and_then(|pane_id| self.terminal_session_by_id(pane_id))
+            .map(TerminalPane::session_uuid)
     }
 
     pub fn focus_state_handle(&self) -> ModelHandle<PaneGroupFocusState> {
@@ -6127,6 +6141,7 @@ impl PaneGroup {
         ModelHandle<Box<dyn TerminalManager>>,
     ) {
         add_session_focus_env_vars(&mut env_vars, terminal_session_uuid);
+        agent_workspace::env::apply_session_env(&mut env_vars, terminal_session_uuid, ctx);
 
         cfg_if::cfg_if! {
             if #[cfg(feature = "remote_tty")] {

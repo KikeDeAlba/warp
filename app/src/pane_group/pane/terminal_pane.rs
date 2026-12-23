@@ -421,6 +421,7 @@ impl PaneContent for TerminalPane {
                 );
             });
             self.delete_blocks(ctx);
+            crate::agent_workspace::brains::lifecycle::on_pane_closed(&self.uuid, ctx);
         }
 
         // Unsubscribe from all views in the pane stack.
@@ -507,6 +508,7 @@ impl PaneContent for TerminalPane {
                 shell_launch_data: None,
                 input_config: None,
                 llm_model_override: None,
+                agent_workspace: None,
                 active_profile_id: None,
                 conversation_ids_to_restore: vec![],
                 active_conversation_id: None,
@@ -537,6 +539,7 @@ impl PaneContent for TerminalPane {
                     shell_launch_data: None,
                     input_config: None,
                     llm_model_override: None,
+                    agent_workspace: None,
                     active_profile_id: None,
                     conversation_ids_to_restore: vec![],
                     active_conversation_id: None,
@@ -581,6 +584,9 @@ impl PaneContent for TerminalPane {
                 active_profile_id,
                 conversation_ids_to_restore,
                 active_conversation_id,
+                agent_workspace: crate::agent_workspace::brains::lifecycle::pane_snapshot_json(
+                    &self.uuid, app,
+                ),
             })
         }
     }

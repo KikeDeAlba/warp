@@ -1,0 +1,61 @@
+use super::*;
+use crate::agent_workspace::gaze::types::PendingSource;
+
+fn brain(notes: u64, rules: u64, pending: u64) -> Brain {
+    Brain {
+        name: "acme".to_owned(),
+        title: Some("Acme".to_owned()),
+        notes,
+        rules,
+        pending,
+        created_at: None,
+        updated_at: None,
+    }
+}
+
+fn note(source: Option<PendingSource>) -> PendingNote {
+    PendingNote {
+        id: "p_7k2m9x".to_owned(),
+        kind: "decision".to_owned(),
+        title: None,
+        snippet: None,
+        created_at: None,
+        source,
+        suggested_brains: Vec::new(),
+    }
+}
+
+#[test]
+fn summary_pluralizes_counts() {
+    assert_eq!(
+        brain_summary(&brain(128, 1, 0), 2),
+        "128 notes · 1 rule · 0 pending · 2 tabs"
+    );
+    assert_eq!(
+        brain_summary(&brain(1, 0, 3), 1),
+        "1 note · 0 rules · 3 pending · 1 tab"
+    );
+}
+
+#[test]
+fn pending_source_joins_agent_and_cwd() {
+    let source = PendingSource {
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        cwd: Some("/Users/demo/dev/acme".to_owned()),
+    };
+
+    assert_eq!(
+        pending_source_label(&note(Some(source))),
+        Some("claude · /Users/demo/dev/acme".to_owned())
+    );
+}
+
+#[test]
+fn pending_source_is_empty_without_details() {
+    assert_eq!(
+        pending_source_label(&note(Some(PendingSource::default()))),
+        None
+    );
+    assert_eq!(pending_source_label(&note(None)), None);
+}

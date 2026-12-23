@@ -919,6 +919,8 @@ fn open_from_restored(arg: &OpenFromRestoredArg, ctx: &mut AppContext) {
 
     #[cfg(all(feature = "local_tty", unix))]
     prune_persistent_sessions(arg.app_state.as_ref(), ctx);
+
+    crate::agent_workspace::brains::lifecycle::on_startup(arg.app_state.as_ref(), ctx);
 }
 
 /// Kills daemon sessions that no restored terminal pane will reattach to.

@@ -509,6 +509,9 @@ pub enum DefaultSessionMode {
     /// New sessions open in a local Docker sandbox.
     /// Requires the `LocalDockerSandbox` feature flag; falls back to `Terminal` when disabled.
     DockerSandbox,
+    /// New sessions open the new-session menu to choose Terminal or an agent.
+    /// Requires the `AgentWorkspace` feature flag; falls back to `Terminal` when disabled.
+    Chooser,
 }
 
 settings::macros::implement_setting_for_enum!(
@@ -531,6 +534,7 @@ impl DefaultSessionMode {
             DefaultSessionMode::CloudAgent => "Cloud agent",
             DefaultSessionMode::TabConfig => "Tab Config",
             DefaultSessionMode::DockerSandbox => "Local Docker Sandbox",
+            DefaultSessionMode::Chooser => "Ask (chooser)",
         }
     }
 }
@@ -2318,6 +2322,13 @@ impl AISettings {
             // when disabled so a stale stored value doesn't wedge the user.
             DefaultSessionMode::DockerSandbox => {
                 if FeatureFlag::LocalDockerSandbox.is_enabled() {
+                    mode
+                } else {
+                    DefaultSessionMode::Terminal
+                }
+            }
+            DefaultSessionMode::Chooser => {
+                if FeatureFlag::AgentWorkspace.is_enabled() {
                     mode
                 } else {
                     DefaultSessionMode::Terminal

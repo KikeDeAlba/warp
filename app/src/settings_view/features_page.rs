@@ -3741,8 +3741,9 @@ impl FeaturesPageView {
             ctx,
             |dropdown: &mut FilterableDropdown<FeaturesPageAction>, ctx| {
                 let is_ai_enabled = AISettings::as_ref(ctx).is_any_ai_enabled(ctx);
+                let agent_workspace_enabled = FeatureFlag::AgentWorkspace.is_enabled();
 
-                if is_ai_enabled {
+                if default_session_mode_dropdown_enabled(is_ai_enabled, agent_workspace_enabled) {
                     dropdown.set_enabled(ctx);
                 } else {
                     dropdown.set_disabled(ctx);
@@ -3755,11 +3756,13 @@ impl FeaturesPageView {
                 // Build items: built-in modes (skip TabConfig since configs are listed individually,
                 // and skip DockerSandbox when its feature flag is disabled).
                 let docker_sandbox_enabled = FeatureFlag::LocalDockerSandbox.is_enabled();
-                let mut items: Vec<DropdownItem<FeaturesPageAction>> = DefaultSessionMode::iter()
-                    .filter(|val| *val != DefaultSessionMode::TabConfig)
-                    .filter(|val| {
-                        *val != DefaultSessionMode::DockerSandbox || docker_sandbox_enabled
-                    })
+                let mut items: Vec<DropdownItem<FeaturesPageAction>> =
+                    default_session_mode_options(
+                        is_ai_enabled,
+                        docker_sandbox_enabled,
+                        agent_workspace_enabled,
+                    )
+                    .into_iter()
                     .map(|val| {
                         DropdownItem::new(
                             val.display_name(),
@@ -7525,6 +7528,31 @@ impl SettingsWidget for NewTabPlacementWidget {
     }
 }
 
+fn default_session_mode_dropdown_enabled(
+    is_ai_enabled: bool,
+    agent_workspace_enabled: bool,
+) -> bool {
+    is_ai_enabled || agent_workspace_enabled
+}
+
+fn default_session_mode_options(
+    is_ai_enabled: bool,
+    docker_sandbox_enabled: bool,
+    agent_workspace_enabled: bool,
+) -> Vec<DefaultSessionMode> {
+    DefaultSessionMode::iter()
+        .filter(|mode| match mode {
+            DefaultSessionMode::TabConfig => false,
+            DefaultSessionMode::DockerSandbox => docker_sandbox_enabled,
+            DefaultSessionMode::Chooser => agent_workspace_enabled,
+            DefaultSessionMode::Agent | DefaultSessionMode::CloudAgent => {
+                is_ai_enabled || !agent_workspace_enabled
+            }
+            DefaultSessionMode::Terminal => true,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct DefaultSessionModeWidget {}
 
@@ -7532,7 +7560,7 @@ impl SettingsWidget for DefaultSessionModeWidget {
     type View = FeaturesPageView;
 
     fn search_terms(&self) -> &str {
-        "default session mode agent terminal new pane tab open config"
+        "default session mode agent terminal new pane tab open config chooser ask"
     }
 
     fn render(
@@ -7971,3 +7999,7 @@ impl SettingsWidget for AsyncFindWidget {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "features_page_tests.rs"]
+mod tests;

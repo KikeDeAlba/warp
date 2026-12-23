@@ -31,6 +31,11 @@ use warpui::{Action, AppContext, SingletonEntity, ViewContext, ViewHandle};
 use super::SettingsSection;
 use super::about_page::AboutPageView;
 use super::agent_profiles_page::AgentProfilesPageView;
+use super::agent_workspace::accounts_page::AccountsPageView;
+use super::agent_workspace::agents_page::AgentsPageView;
+use super::agent_workspace::brains_page::BrainsPageView;
+use super::agent_workspace::rules_page::RulesPageView;
+use super::agent_workspace::subagents_page::SubagentsPageView;
 use super::appearance_page::AppearanceSettingsPageView;
 use super::billing_and_usage_dispatch::BillingAndUsageDispatchView;
 use super::cli_agents_page::CLIAgentsPageView;
@@ -130,6 +135,11 @@ pub enum SettingsPageViewHandle {
     BillingAndUsage(ViewHandle<BillingAndUsageDispatchView>),
     MCPServers(ViewHandle<MCPServersSettingsPageView>),
     WarpDrive(ViewHandle<WarpDriveSettingsPageView>),
+    WorkspaceAccounts(ViewHandle<AccountsPageView>),
+    WorkspaceAgents(ViewHandle<AgentsPageView>),
+    WorkspaceBrains(ViewHandle<BrainsPageView>),
+    WorkspaceRules(ViewHandle<RulesPageView>),
+    WorkspaceSubagents(ViewHandle<SubagentsPageView>),
 }
 
 impl SettingsPageViewHandle {
@@ -158,6 +168,11 @@ impl SettingsPageViewHandle {
             BillingAndUsage(view_handle) => ChildView::new(view_handle).finish(),
             MCPServers(view_handle) => ChildView::new(view_handle).finish(),
             WarpDrive(view_handle) => ChildView::new(view_handle).finish(),
+            WorkspaceAccounts(view_handle) => ChildView::new(view_handle).finish(),
+            WorkspaceAgents(view_handle) => ChildView::new(view_handle).finish(),
+            WorkspaceBrains(view_handle) => ChildView::new(view_handle).finish(),
+            WorkspaceRules(view_handle) => ChildView::new(view_handle).finish(),
+            WorkspaceSubagents(view_handle) => ChildView::new(view_handle).finish(),
         }
     }
 }

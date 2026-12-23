@@ -1270,6 +1270,7 @@ fn save_pane_state(
                 active_conversation_id: terminal_snapshot
                     .active_conversation_id
                     .map(|id| id.to_string()),
+                agent_workspace: terminal_snapshot.agent_workspace.clone(),
             };
 
             diesel::insert_into(schema::terminal_panes::dsl::terminal_panes)
@@ -2248,6 +2249,7 @@ fn read_node(conn: &mut SqliteConnection, node: model::PaneNode) -> Result<PaneN
                         shell_launch_data,
                         input_config,
                         llm_model_override: terminal_pane.llm_model_override,
+                        agent_workspace: terminal_pane.agent_workspace,
                         active_profile_id,
                         conversation_ids_to_restore,
                         active_conversation_id,

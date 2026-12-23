@@ -419,6 +419,7 @@ diesel::table! {
         active_profile_id -> Nullable<Text>,
         conversation_ids -> Nullable<Text>,
         active_conversation_id -> Nullable<Text>,
+        agent_workspace -> Nullable<Text>,
     }
 }
 

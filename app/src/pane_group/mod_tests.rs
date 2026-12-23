@@ -3852,6 +3852,7 @@ fn test_initial_widths_are_computed_correctly() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 }
             };
         }
@@ -4428,6 +4429,7 @@ fn test_pane_focus_does_not_have_an_infinite_event_loop() {
                         commands: vec![],
                         pane_mode: PaneMode::Terminal,
                         shell: None,
+                        workspace: None,
                     },
                     PaneTemplateType::PaneTemplate {
                         is_focused: None,
@@ -4435,6 +4437,7 @@ fn test_pane_focus_does_not_have_an_infinite_event_loop() {
                         commands: vec![],
                         pane_mode: PaneMode::Terminal,
                         shell: None,
+                        workspace: None,
                     },
                 ],
             }),
@@ -4552,6 +4555,7 @@ fn test_focused_pane_is_synchronized_with_application_focus() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     is_focused: None,
@@ -4559,6 +4563,7 @@ fn test_focused_pane_is_synchronized_with_application_focus() {
                     commands: vec![],
                     pane_mode: PaneMode::Terminal,
                     shell: None,
+                    workspace: None,
                 },
             ],
         });
@@ -4725,3 +4730,98 @@ fn test_undo_close_keeps_a_file_pane_watching_its_file() {
 
 #[path = "local_child_restoration_tests.rs"]
 mod local_child_restoration;
+
+fn setup_agent_workspace_brains(app: &mut App, dir: &std::path::Path) {
+    use crate::agent_workspace::brains::BrainsModel;
+    use crate::agent_workspace::session::AgentWorkspaceModel;
+
+    app.add_singleton_model(|_| AgentWorkspaceModel::new());
+    let brains = app.add_singleton_model(|_| BrainsModel::new());
+    let dir = dir.to_path_buf();
+    brains.update(app, |model, ctx| model.start_in(Some(dir), ctx));
+}
+
+fn flush_brains_files(app: &App) {
+    app.read(|ctx| {
+        crate::agent_workspace::brains::BrainsModel::as_ref(ctx).flush_session_files();
+    });
+}
+
+/// Adds a terminal pane to the right and returns its id and brains file path.
+fn add_bound_terminal_pane(
+    app: &mut App,
+    pane_group: &ViewHandle<PaneGroup>,
+    dir: &std::path::Path,
+) -> (PaneId, std::path::PathBuf) {
+    use crate::agent_workspace::brains::session_file::session_file_path;
+    use crate::agent_workspace::ids::SessionId;
+
+    let pane_id = pane_group.update(app, |panes, ctx| {
+        let first = get_newly_created_pane_id(panes, &[]);
+        panes.add_terminal_pane(Direction::Right, None, ctx);
+        get_newly_created_pane_id(panes, &[first])
+    });
+    let uuid = pane_group.read(app, |panes, _| {
+        panes
+            .terminal_session_by_id(pane_id)
+            .expect("terminal pane")
+            .session_uuid()
+    });
+    let file = session_file_path(dir, SessionId::from_pane_uuid(&uuid).expect("pane uuid"));
+    flush_brains_files(app);
+    (pane_id, file)
+}
+
+#[test]
+fn closing_a_terminal_pane_deletes_its_brains_file() {
+    let _agent_workspace = FeatureFlag::AgentWorkspace.override_enabled(true);
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(false);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        setup_agent_workspace_brains(&mut app, dir.path());
+        let pane_group = mock_pane_group(&mut app, Default::default());
+        let (pane_id, file) = add_bound_terminal_pane(&mut app, &pane_group, dir.path());
+        assert!(file.exists(), "a bound pane has a brains file");
+
+        pane_group.update(&mut app, |panes, ctx| panes.close_pane(pane_id, ctx));
+
+        flush_brains_files(&app);
+        assert!(!file.exists(), "DetachType::Closed deletes the brains file");
+    });
+}
+
+#[test]
+fn closing_a_terminal_pane_with_undo_deletes_its_brains_file_after_the_grace_period() {
+    let _agent_workspace = FeatureFlag::AgentWorkspace.override_enabled(true);
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        setup_agent_workspace_brains(&mut app, dir.path());
+        let pane_group = mock_pane_group(&mut app, Default::default());
+        let (pane_id, file) = add_bound_terminal_pane(&mut app, &pane_group, dir.path());
+        assert!(file.exists(), "a bound pane has a brains file");
+
+        pane_group.update(&mut app, |panes, ctx| {
+            panes.close_pane(pane_id, ctx);
+            assert!(panes.is_pane_hidden_for_close(pane_id));
+        });
+        flush_brains_files(&app);
+        assert!(
+            file.exists(),
+            "a pane hidden for undo keeps its brains file"
+        );
+
+        pane_group.update(&mut app, |panes, ctx| {
+            assert!(panes.cleanup_closed_pane(pane_id, ctx));
+        });
+        flush_brains_files(&app);
+        assert!(
+            !file.exists(),
+            "the grace period cleanup deletes the brains file"
+        );
+    });
+}
