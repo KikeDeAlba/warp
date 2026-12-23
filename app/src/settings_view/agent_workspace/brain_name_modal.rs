@@ -9,6 +9,7 @@ use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, ViewHandle};
 
 use super::brains_page::render_button;
+use crate::agent_workspace::brains::sharing::{Sharing, SharingSnapshot};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
 use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, TextOptions};
@@ -27,6 +28,7 @@ pub enum BrainNameModalEvent {
         mode: BrainNameMode,
         name: BrainName,
         title: Option<String>,
+        share: bool,
     },
     Cancel,
 }
@@ -34,7 +36,16 @@ pub enum BrainNameModalEvent {
 #[derive(Clone, Debug)]
 pub enum BrainNameModalAction {
     Submit,
+    ToggleConsent,
     Cancel,
+}
+
+pub fn rename_sharing(mode: &BrainNameMode, sharing: &SharingSnapshot, name: &str) -> Sharing {
+    match mode {
+        BrainNameMode::Create => Sharing::Private,
+        BrainNameMode::Rename { from } if from.as_str() == name => Sharing::Private,
+        BrainNameMode::Rename { .. } => sharing.sharing(name),
+    }
 }
 
 pub struct BrainNameModal {
@@ -42,6 +53,9 @@ pub struct BrainNameModal {
     name_editor: ViewHandle<EditorView>,
     title_editor: ViewHandle<EditorView>,
     error: Option<String>,
+    sharing: SharingSnapshot,
+    consented: bool,
+    consent_checkbox: MouseStateHandle,
     submit_button: MouseStateHandle,
     cancel_button: MouseStateHandle,
 }
@@ -54,6 +68,10 @@ impl BrainNameModal {
             ctx.subscribe_to_view(editor, |me, _, event, ctx| match event {
                 EditorEvent::Enter => me.submit(ctx),
                 EditorEvent::Escape => ctx.emit(BrainNameModalEvent::Cancel),
+                EditorEvent::Edited(_) => {
+                    me.consented = false;
+                    ctx.notify();
+                }
                 _ => {}
             });
         }
@@ -62,6 +80,9 @@ impl BrainNameModal {
             name_editor,
             title_editor,
             error: None,
+            sharing: SharingSnapshot::default(),
+            consented: false,
+            consent_checkbox: MouseStateHandle::default(),
             submit_button: MouseStateHandle::default(),
             cancel_button: MouseStateHandle::default(),
         }
@@ -89,13 +110,20 @@ impl BrainNameModal {
     }
 
     /// Resets the form for `mode` and focuses the name field.
-    pub fn open(&mut self, mode: BrainNameMode, ctx: &mut ViewContext<Self>) {
+    pub fn open(
+        &mut self,
+        mode: BrainNameMode,
+        sharing: SharingSnapshot,
+        ctx: &mut ViewContext<Self>,
+    ) {
         let name = match &mode {
             BrainNameMode::Create => String::new(),
             BrainNameMode::Rename { from } => from.to_string(),
         };
         self.mode = mode;
         self.error = None;
+        self.sharing = sharing;
+        self.consented = false;
         self.name_editor
             .update(ctx, |editor, ctx| editor.set_buffer_text(&name, ctx));
         self.title_editor
@@ -120,6 +148,15 @@ impl BrainNameModal {
             ctx.emit(BrainNameModalEvent::Cancel);
             return;
         }
+        let sharing = rename_sharing(&self.mode, &self.sharing, name.as_str());
+        if !sharing.allows(self.consented) {
+            self.error = Some(format!(
+                "Tick the box to confirm: {}",
+                sharing.consent_checkbox_label()
+            ));
+            ctx.notify();
+            return;
+        }
         let title = match self.mode {
             BrainNameMode::Create => {
                 let title = self.title_editor.as_ref(ctx).buffer_text(ctx);
@@ -133,6 +170,7 @@ impl BrainNameModal {
             mode: self.mode.clone(),
             name,
             title,
+            share: sharing.share_flag(self.consented),
         });
     }
 }
@@ -159,6 +197,10 @@ impl TypedActionView for BrainNameModal {
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
             BrainNameModalAction::Submit => self.submit(ctx),
+            BrainNameModalAction::ToggleConsent => {
+                self.consented = !self.consented;
+                ctx.notify();
+            }
             BrainNameModalAction::Cancel => ctx.emit(BrainNameModalEvent::Cancel),
         }
     }
@@ -188,6 +230,34 @@ impl View for BrainNameModal {
             .with_child(render_input(appearance, &self.name_editor));
         if self.mode == BrainNameMode::Create {
             column.add_child(render_input(appearance, &self.title_editor));
+        }
+        let typed = self.name_editor.as_ref(app).buffer_text(app);
+        let typed = typed.trim();
+        let sharing = rename_sharing(&self.mode, &self.sharing, typed);
+        if !typed.is_empty()
+            && let Some(message) = sharing.consent_message(typed)
+        {
+            column.add_child(
+                Text::new(message, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                    .with_color(theme.active_ui_text_color().into())
+                    .finish(),
+            );
+            column.add_child(
+                appearance
+                    .ui_builder()
+                    .checkbox(self.consent_checkbox.clone(), Some(12.))
+                    .with_label(
+                        appearance
+                            .ui_builder()
+                            .span(sharing.consent_checkbox_label()),
+                    )
+                    .check(self.consented)
+                    .build()
+                    .on_click(|ctx, _, _| {
+                        ctx.dispatch_typed_action(BrainNameModalAction::ToggleConsent)
+                    })
+                    .finish(),
+            );
         }
         if let Some(error) = &self.error {
             column.add_child(
@@ -228,3 +298,7 @@ impl View for BrainNameModal {
             .finish()
     }
 }
+
+#[cfg(test)]
+#[path = "brain_name_modal_tests.rs"]
+mod tests;

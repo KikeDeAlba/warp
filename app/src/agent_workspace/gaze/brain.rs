@@ -29,6 +29,14 @@ pub fn rename_args(from: &BrainName, to: &BrainName) -> Vec<String> {
     ]
 }
 
+pub fn rename_args_sharing(from: &BrainName, to: &BrainName, share: bool) -> Vec<String> {
+    let mut args = rename_args(from, to);
+    if share {
+        args.push("--share".to_owned());
+    }
+    args
+}
+
 pub fn rm_args(name: &BrainName, force: bool) -> Vec<String> {
     let mut args = vec!["brain".to_owned(), "rm".to_owned(), name.to_string()];
     if force {
@@ -74,9 +82,10 @@ pub fn brain_rename(
     client: &GazeClient,
     from: &BrainName,
     to: &BrainName,
+    share: bool,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, Result<BrainRename, GazeError>> {
-    client.run(rename_args(from, to), ctx)
+    client.run(rename_args_sharing(from, to, share), ctx)
 }
 
 pub fn brain_rm(
@@ -92,9 +101,10 @@ pub fn brain_merge(
     client: &GazeClient,
     from: &BrainName,
     into: &BrainName,
+    share: bool,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, Result<BrainMerge, GazeError>> {
-    client.run(merge_args(from, into), ctx)
+    client.run(merge_args_sharing(from, into, share), ctx)
 }
 
 pub type MergeOutcome = (BrainName, Result<BrainMerge, GazeError>);

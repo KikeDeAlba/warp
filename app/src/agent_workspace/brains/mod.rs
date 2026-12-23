@@ -8,9 +8,10 @@ use settings::Setting as _;
 use warp_errors::report_if_error;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
 
+use super::gaze::types::GazeStatus;
 pub use super::gaze::types::is_error_code;
 use super::gaze::types::{Brain, PendingNote, error_codes};
-use super::gaze::{GazeAvailability, GazeClient, GazeError, brain as gaze_brain, pending};
+use super::gaze::{GazeAvailability, GazeClient, GazeError, brain as gaze_brain, pending, status};
 use super::ids::{BrainName, SessionId};
 use super::paths::WorkspacePaths;
 use super::session::{AgentWorkspaceEvent, AgentWorkspaceModel};
@@ -20,10 +21,12 @@ pub mod lifecycle;
 pub mod picker;
 pub mod picker_model;
 pub mod session_file;
+pub mod sharing;
 pub mod tab_menu;
 
 pub use lifecycle::BrainChange;
 use session_file::SessionFileWriter;
+use sharing::{Sharing, SharingSnapshot};
 pub use tab_menu::{
     BRAINS_SUBMENU_LABEL, BrainsTabAction, handle_tab_action, indicator_label, on_tab_menu_opened,
     session_brains, tab_indicator, tab_menu_items,
@@ -56,6 +59,8 @@ pub struct BrainsModel {
     brains_loading: bool,
     pending_loading: bool,
     load_error: Option<String>,
+    shared_projects: Option<Vec<String>>,
+    sharing_loading: bool,
 }
 
 impl BrainsModel {
@@ -160,6 +165,38 @@ impl BrainsModel {
         &self.pending
     }
 
+    pub fn sharing_snapshot(&self) -> SharingSnapshot {
+        SharingSnapshot::new(&self.brains, self.shared_projects.clone())
+    }
+
+    pub fn sharing(&self, brain: &str) -> Sharing {
+        self.sharing_snapshot().sharing(brain)
+    }
+
+    pub fn set_status(&mut self, status: &GazeStatus, ctx: &mut ModelContext<Self>) {
+        self.shared_projects = Some(sharing::shared_projects(status));
+        ctx.emit(BrainsModelEvent::Changed);
+    }
+
+    pub fn refresh_sharing(&mut self, ctx: &mut ModelContext<Self>) {
+        if self.sharing_loading || !ctx.has_singleton_model::<GazeClient>() {
+            return;
+        }
+        self.sharing_loading = true;
+        let client = GazeClient::as_ref(ctx).clone();
+        let future = status::gaze_status(&client, ctx);
+        ctx.spawn(future, |model, result, ctx| {
+            model.sharing_loading = false;
+            match result {
+                Ok(status) => model.set_status(&status, ctx),
+                Err(_) => {
+                    model.shared_projects = None;
+                    ctx.emit(BrainsModelEvent::Changed);
+                }
+            }
+        });
+    }
+
     pub fn is_loading(&self) -> bool {
         self.brains_loading || self.pending_loading
     }
@@ -236,6 +273,7 @@ impl BrainsModel {
     pub fn refresh_all(&mut self, ctx: &mut ModelContext<Self>) {
         self.refresh_brains(ctx);
         self.refresh_pending(ctx);
+        self.refresh_sharing(ctx);
     }
 
     pub fn create_brain(
@@ -255,11 +293,17 @@ impl BrainsModel {
         );
     }
 
-    pub fn rename_brain(&mut self, from: BrainName, to: BrainName, ctx: &mut ModelContext<Self>) {
+    pub fn rename_brain(
+        &mut self,
+        from: BrainName,
+        to: BrainName,
+        share: bool,
+        ctx: &mut ModelContext<Self>,
+    ) {
         let Some(client) = client(ctx) else {
             return;
         };
-        let future = gaze_brain::brain_rename(&client, &from, &to, ctx);
+        let future = gaze_brain::brain_rename(&client, &from, &to, share, ctx);
         self.run_operation(
             future,
             move |_, _, ctx| {
@@ -294,11 +338,17 @@ impl BrainsModel {
         });
     }
 
-    pub fn merge_brain(&mut self, from: BrainName, into: BrainName, ctx: &mut ModelContext<Self>) {
+    pub fn merge_brain(
+        &mut self,
+        from: BrainName,
+        into: BrainName,
+        share: bool,
+        ctx: &mut ModelContext<Self>,
+    ) {
         let Some(client) = client(ctx) else {
             return;
         };
-        let future = gaze_brain::brain_merge(&client, &from, &into, ctx);
+        let future = gaze_brain::brain_merge(&client, &from, &into, share, ctx);
         self.run_operation(
             future,
             move |_, merge, ctx| {

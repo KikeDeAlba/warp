@@ -90,3 +90,18 @@ fn kind_options_keep_an_unknown_current_kind() {
     assert_eq!(options[0], "legacy");
     assert_eq!(options.len(), EDITABLE_KINDS.len() + 1);
 }
+
+#[test]
+fn shared_write_destination_is_the_target_or_the_open_brain() {
+    let current = BrainName::new("acme").unwrap();
+    let globex = BrainName::new("globex").unwrap();
+    assert_eq!(
+        SharedWrite::MoveNote(globex.clone()).destination(&current),
+        &globex
+    );
+    assert_eq!(SharedWrite::AddRule.destination(&current), &current);
+    assert_eq!(
+        SharedWrite::AssignPending("p_demo0001".to_owned()).destination(&current),
+        &current
+    );
+}

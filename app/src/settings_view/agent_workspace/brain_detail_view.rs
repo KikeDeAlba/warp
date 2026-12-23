@@ -17,6 +17,7 @@ use warpui::ui_components::segmented_control::{
 use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, ViewHandle};
 
 use super::brains_page::{filter_brains, render_button};
+use crate::agent_workspace::brains::sharing::Sharing;
 use crate::agent_workspace::brains::{BrainsModel, error_message};
 use crate::agent_workspace::gaze::notes::{self, EDITABLE_KINDS, NoteEdit};
 use crate::agent_workspace::gaze::types::{Note, NoteSummary, PendingNote, Rule};
@@ -83,6 +84,24 @@ pub enum BrainDetailAction {
     RemoveRule(String),
     AssignPending(String),
     DiscardPending(String),
+    ConfirmSharedWrite,
+    CancelSharedWrite,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SharedWrite {
+    MoveNote(BrainName),
+    AddRule,
+    AssignPending(String),
+}
+
+impl SharedWrite {
+    pub fn destination<'a>(&'a self, current: &'a BrainName) -> &'a BrainName {
+        match self {
+            SharedWrite::MoveNote(target) => target,
+            SharedWrite::AddRule | SharedWrite::AssignPending(_) => current,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +133,8 @@ struct DetailButtons {
     cancel_forget: MouseStateHandle,
     confirm_forget: MouseStateHandle,
     add_rule: MouseStateHandle,
+    shared_confirm: MouseStateHandle,
+    shared_cancel: MouseStateHandle,
 }
 
 pub struct BrainDetailView {
@@ -153,6 +174,7 @@ pub struct BrainDetailView {
     pending_rows: Vec<(MouseStateHandle, MouseStateHandle)>,
     confirm_brain_delete: bool,
     force_delete: bool,
+    shared_write: Option<SharedWrite>,
     buttons: DetailButtons,
 }
 
@@ -308,7 +330,8 @@ impl BrainDetailView {
         let rule_editor = single_line_editor("New rule for this brain", ctx);
         ctx.subscribe_to_view(&rule_editor, |me, _, event, ctx| {
             if let EditorEvent::Enter = event {
-                me.add_rule(ctx);
+                me.request_write(SharedWrite::AddRule, ctx);
+                ctx.notify();
             }
         });
 
@@ -356,6 +379,7 @@ impl BrainDetailView {
             pending_rows: Vec::new(),
             confirm_brain_delete: false,
             force_delete: false,
+            shared_write: None,
             buttons: DetailButtons::default(),
         }
     }
@@ -380,6 +404,7 @@ impl BrainDetailView {
         self.close_note();
         self.confirm_brain_delete = false;
         self.force_delete = false;
+        self.shared_write = None;
         self.rules.clear();
         self.rules_error = None;
         self.sync_model_rows(ctx);
@@ -593,7 +618,9 @@ impl BrainDetailView {
         self.move_search
             .update(ctx, |editor, ctx| editor.clear_buffer(ctx));
         self.sync_model_rows(ctx);
+        self.shared_write = None;
         self.panel_mode = PanelMode::Move;
+        self.update_brains(ctx, |model, ctx| model.refresh_sharing(ctx));
         ctx.focus(&self.move_search);
     }
 
@@ -693,6 +720,89 @@ impl BrainDetailView {
             }
             ctx.notify();
         });
+    }
+
+    fn sharing(&self, brain: &BrainName, ctx: &AppContext) -> Sharing {
+        if ctx.has_singleton_model::<BrainsModel>() {
+            BrainsModel::as_ref(ctx).sharing(brain.as_str())
+        } else {
+            Sharing::Unknown
+        }
+    }
+
+    fn request_write(&mut self, write: SharedWrite, ctx: &mut ViewContext<Self>) {
+        let Some(current) = self.brain.clone() else {
+            return;
+        };
+        if self
+            .sharing(write.destination(&current), ctx)
+            .needs_consent()
+        {
+            self.shared_write = Some(write);
+            return;
+        }
+        self.shared_write = None;
+        self.run_write(write, ctx);
+    }
+
+    fn run_write(&mut self, write: SharedWrite, ctx: &mut ViewContext<Self>) {
+        match write {
+            SharedWrite::MoveNote(target) => self.move_note(target, ctx),
+            SharedWrite::AddRule => self.add_rule(ctx),
+            SharedWrite::AssignPending(id) => {
+                if let Some(brain) = self.brain.clone() {
+                    self.update_brains(ctx, move |model, ctx| model.assign_pending(id, brain, ctx));
+                }
+            }
+        }
+    }
+
+    fn render_shared_consent(
+        &self,
+        write: &SharedWrite,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Option<Box<dyn Element>> {
+        let current = self.brain.as_ref()?;
+        if self.shared_write.as_ref() != Some(write) {
+            return None;
+        }
+        let destination = write.destination(current);
+        let message = self
+            .sharing(destination, app)
+            .consent_message(destination.as_str())?;
+        let label = match write {
+            SharedWrite::MoveNote(_) => "Move anyway",
+            SharedWrite::AddRule => "Add rule anyway",
+            SharedWrite::AssignPending(_) => "Assign anyway",
+        };
+        Some(boxed(
+            appearance,
+            Flex::column()
+                .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .with_spacing(SECTION_SPACING)
+                .with_child(text(appearance, message))
+                .with_child(
+                    Flex::row()
+                        .with_spacing(SECTION_SPACING)
+                        .with_child(render_button(
+                            appearance,
+                            label,
+                            ButtonVariant::Accent,
+                            self.buttons.shared_confirm.clone(),
+                            (!self.busy).then_some(BrainDetailAction::ConfirmSharedWrite),
+                        ))
+                        .with_child(render_button(
+                            appearance,
+                            "Cancel",
+                            ButtonVariant::Secondary,
+                            self.buttons.shared_cancel.clone(),
+                            Some(BrainDetailAction::CancelSharedWrite),
+                        ))
+                        .finish(),
+                )
+                .finish(),
+        ))
     }
 
     fn update_brains(
@@ -1237,15 +1347,26 @@ impl BrainDetailView {
         } else {
             let mut wrap = Wrap::row().with_spacing(6.).with_run_spacing(6.);
             for (brain, state) in options.into_iter().zip(&self.move_rows) {
+                let label = self.sharing(&brain, app).destination_label(brain.as_str());
+                let variant = if self.shared_write == Some(SharedWrite::MoveNote(brain.clone())) {
+                    ButtonVariant::Accent
+                } else {
+                    ButtonVariant::Secondary
+                };
                 wrap.add_child(render_button(
                     appearance,
-                    brain.as_str(),
-                    ButtonVariant::Secondary,
+                    &label,
+                    variant,
                     state.clone(),
                     (!self.busy).then(|| BrainDetailAction::MoveTo(brain.clone())),
                 ));
             }
             column.add_child(wrap.finish());
+        }
+        if let Some(write @ SharedWrite::MoveNote(_)) = &self.shared_write
+            && let Some(consent) = self.render_shared_consent(write, appearance, app)
+        {
+            column.add_child(consent);
         }
         column.add_child(
             Flex::row()
@@ -1291,7 +1412,7 @@ impl BrainDetailView {
             .finish()
     }
 
-    fn render_rules(&self, appearance: &Appearance) -> Box<dyn Element> {
+    fn render_rules(&self, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
         let mut column = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_spacing(SECTION_SPACING)
@@ -1309,6 +1430,9 @@ impl BrainDetailView {
                     ))
                     .finish(),
             );
+        if let Some(consent) = self.render_shared_consent(&SharedWrite::AddRule, appearance, app) {
+            column.add_child(consent);
+        }
         if self.rules_loading {
             column.add_child(secondary(appearance, "Loading…"));
         }
@@ -1418,6 +1542,13 @@ impl BrainDetailView {
                     ))
                     .finish(),
             );
+            if let Some(consent) = self.render_shared_consent(
+                &SharedWrite::AssignPending(note.id.clone()),
+                appearance,
+                app,
+            ) {
+                note_column.add_child(consent);
+            }
             column.add_child(
                 Container::new(note_column.finish())
                     .with_vertical_padding(6.)
@@ -1467,22 +1598,30 @@ impl TypedActionView for BrainDetailView {
             BrainDetailAction::StartEdit => self.start_edit(ctx),
             BrainDetailAction::CancelEdit
             | BrainDetailAction::CancelMove
-            | BrainDetailAction::CancelForget => self.panel_mode = PanelMode::View,
+            | BrainDetailAction::CancelForget => {
+                self.shared_write = None;
+                self.panel_mode = PanelMode::View;
+            }
             BrainDetailAction::SaveEdit => self.save_edit(ctx),
             BrainDetailAction::SetEditKind(kind) => self.edit_kind = kind.clone(),
             BrainDetailAction::ToggleEditPin => self.edit_pinned = !self.edit_pinned,
             BrainDetailAction::StartMove => self.start_move(ctx),
-            BrainDetailAction::MoveTo(brain) => self.move_note(brain.clone(), ctx),
+            BrainDetailAction::MoveTo(brain) => {
+                self.request_write(SharedWrite::MoveNote(brain.clone()), ctx)
+            }
             BrainDetailAction::RequestForget => self.panel_mode = PanelMode::ConfirmForget,
             BrainDetailAction::ConfirmForget => self.forget_note(ctx),
-            BrainDetailAction::AddRule => self.add_rule(ctx),
+            BrainDetailAction::AddRule => self.request_write(SharedWrite::AddRule, ctx),
             BrainDetailAction::RemoveRule(id) => self.remove_rule(id.clone(), ctx),
             BrainDetailAction::AssignPending(id) => {
-                if let Some(brain) = self.brain.clone() {
-                    let id = id.clone();
-                    self.update_brains(ctx, move |model, ctx| model.assign_pending(id, brain, ctx));
+                self.request_write(SharedWrite::AssignPending(id.clone()), ctx)
+            }
+            BrainDetailAction::ConfirmSharedWrite => {
+                if let Some(write) = self.shared_write.take() {
+                    self.run_write(write, ctx);
                 }
             }
+            BrainDetailAction::CancelSharedWrite => self.shared_write = None,
             BrainDetailAction::DiscardPending(id) => {
                 let id = id.clone();
                 self.update_brains(ctx, move |model, ctx| model.discard_pending(id, ctx));
@@ -1504,7 +1643,7 @@ impl View for BrainDetailView {
         };
         let body = match self.tab {
             DetailTab::Notes => self.render_notes(appearance, app),
-            DetailTab::Rules => self.render_rules(appearance),
+            DetailTab::Rules => self.render_rules(appearance, app),
             DetailTab::Pending => self.render_pending(brain, appearance, app),
         };
         Flex::column()

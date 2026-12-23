@@ -6,9 +6,11 @@ use warpui::elements::{
     ParentElement, Radius, Text, Wrap,
 };
 use warpui::ui_components::button::ButtonVariant;
+use warpui::ui_components::components::UiComponent;
 use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext};
 
 use super::brains_page::render_button;
+use crate::agent_workspace::brains::sharing::{Sharing, SharingSnapshot};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
 use crate::settings_view::settings_page::CONTENT_FONT_SIZE;
@@ -26,6 +28,7 @@ pub enum BrainPickerEvent {
     Picked {
         purpose: BrainPickerPurpose,
         brain: BrainName,
+        share: bool,
     },
     Cancel,
 }
@@ -33,6 +36,7 @@ pub enum BrainPickerEvent {
 #[derive(Clone, Debug)]
 pub enum BrainPickerAction {
     Select(usize),
+    ToggleConsent,
     Confirm,
     Cancel,
 }
@@ -40,7 +44,14 @@ pub enum BrainPickerAction {
 struct PickerOption {
     brain: BrainName,
     suggested: bool,
+    sharing: Sharing,
     mouse_state: MouseStateHandle,
+}
+
+pub fn pick_share(sharing: Sharing, consented: bool) -> Option<bool> {
+    sharing
+        .allows(consented)
+        .then(|| sharing.share_flag(consented))
 }
 
 /// Brains a picker offers: suggested brains first, then the rest, never `exclude`.
@@ -63,6 +74,8 @@ pub struct BrainPickerModal {
     purpose: Option<BrainPickerPurpose>,
     options: Vec<PickerOption>,
     selected: Option<usize>,
+    consented: bool,
+    consent_checkbox: MouseStateHandle,
     confirm_button: MouseStateHandle,
     cancel_button: MouseStateHandle,
 }
@@ -73,6 +86,8 @@ impl BrainPickerModal {
             purpose: None,
             options: Vec::new(),
             selected: None,
+            consented: false,
+            consent_checkbox: MouseStateHandle::default(),
             confirm_button: MouseStateHandle::default(),
             cancel_button: MouseStateHandle::default(),
         }
@@ -83,6 +98,7 @@ impl BrainPickerModal {
         purpose: BrainPickerPurpose,
         known: &[BrainName],
         suggested: &[BrainName],
+        sharing: &SharingSnapshot,
         ctx: &mut ViewContext<Self>,
     ) {
         let exclude = match &purpose {
@@ -92,12 +108,14 @@ impl BrainPickerModal {
         self.options = picker_options(known, suggested, exclude.as_ref())
             .into_iter()
             .map(|(brain, suggested)| PickerOption {
+                sharing: sharing.sharing(brain.as_str()),
                 brain,
                 suggested,
                 mouse_state: MouseStateHandle::default(),
             })
             .collect();
         self.selected = None;
+        self.consented = false;
         self.purpose = Some(purpose);
         ctx.notify();
     }
@@ -106,10 +124,18 @@ impl BrainPickerModal {
         let (Some(purpose), Some(option)) = (&self.purpose, self.options.get(index)) else {
             return;
         };
+        let Some(share) = pick_share(option.sharing, self.consented) else {
+            return;
+        };
         ctx.emit(BrainPickerEvent::Picked {
             purpose: purpose.clone(),
             brain: option.brain.clone(),
+            share,
         });
+    }
+
+    fn selected_option(&self) -> Option<&PickerOption> {
+        self.selected.and_then(|index| self.options.get(index))
     }
 }
 
@@ -122,14 +148,28 @@ impl TypedActionView for BrainPickerModal {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
-            BrainPickerAction::Select(index) => match self.purpose {
-                Some(BrainPickerPurpose::Merge { .. }) => {
-                    self.selected = Some(*index);
-                    ctx.notify();
+            BrainPickerAction::Select(index) => {
+                let needs_consent = self
+                    .options
+                    .get(*index)
+                    .is_some_and(|option| option.sharing.needs_consent());
+                match self.purpose {
+                    Some(BrainPickerPurpose::Assign { .. }) if !needs_consent => {
+                        self.consented = false;
+                        self.pick(*index, ctx);
+                    }
+                    Some(_) => {
+                        self.selected = Some(*index);
+                        self.consented = false;
+                        ctx.notify();
+                    }
+                    None => {}
                 }
-                Some(BrainPickerPurpose::Assign { .. }) => self.pick(*index, ctx),
-                None => {}
-            },
+            }
+            BrainPickerAction::ToggleConsent => {
+                self.consented = !self.consented;
+                ctx.notify();
+            }
             BrainPickerAction::Confirm => {
                 if let Some(index) = self.selected {
                     self.pick(index, ctx);
@@ -169,10 +209,11 @@ impl View for BrainPickerModal {
         } else {
             let mut options = Wrap::row().with_spacing(6.).with_run_spacing(6.);
             for (index, option) in self.options.iter().enumerate() {
+                let marked = option.sharing.destination_label(option.brain.as_str());
                 let label = if option.suggested {
-                    format!("{} (suggested)", option.brain)
+                    format!("{marked} (suggested)")
                 } else {
-                    option.brain.to_string()
+                    marked
                 };
                 let variant = if self.selected == Some(index) {
                     ButtonVariant::Accent
@@ -200,14 +241,43 @@ impl View for BrainPickerModal {
             )));
         }
 
+        let selected = self.selected_option();
+        if let Some(option) = selected
+            && let Some(message) = option.sharing.consent_message(option.brain.as_str())
+        {
+            column.add_child(text(message));
+            column.add_child(
+                appearance
+                    .ui_builder()
+                    .checkbox(self.consent_checkbox.clone(), Some(12.))
+                    .with_label(
+                        appearance
+                            .ui_builder()
+                            .span(option.sharing.consent_checkbox_label()),
+                    )
+                    .check(self.consented)
+                    .build()
+                    .on_click(|ctx, _, _| {
+                        ctx.dispatch_typed_action(BrainPickerAction::ToggleConsent)
+                    })
+                    .finish(),
+            );
+        }
+        let can_confirm =
+            selected.is_some_and(|option| pick_share(option.sharing, self.consented).is_some());
+        let confirm_label = match &self.purpose {
+            Some(BrainPickerPurpose::Merge { .. }) => Some("Merge"),
+            Some(BrainPickerPurpose::Assign { .. }) if selected.is_some() => Some("Assign"),
+            Some(BrainPickerPurpose::Assign { .. }) | None => None,
+        };
         let mut buttons = Flex::row().with_spacing(8.);
-        if matches!(self.purpose, Some(BrainPickerPurpose::Merge { .. })) {
+        if let Some(label) = confirm_label {
             buttons.add_child(render_button(
                 appearance,
-                "Merge",
+                label,
                 ButtonVariant::Accent,
                 self.confirm_button.clone(),
-                self.selected.map(|_| BrainPickerAction::Confirm),
+                can_confirm.then_some(BrainPickerAction::Confirm),
             ));
         }
         buttons.add_child(render_button(

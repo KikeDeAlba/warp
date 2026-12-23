@@ -231,7 +231,11 @@ impl FakeGaze {
         std::fs::read_to_string(&self.log)
             .unwrap_or_default()
             .lines()
-            .filter(|line| !line.starts_with("brain ls") && !line.starts_with("pending ls"))
+            .filter(|line| {
+                !line.starts_with("brain ls")
+                    && !line.starts_with("pending ls")
+                    && !line.starts_with("status")
+            })
             .map(str::to_owned)
             .collect()
     }
@@ -324,7 +328,7 @@ fn brain_page_operations_run_the_gaze_commands_and_rewrite_open_bindings() {
         );
 
         brains.update(&mut app, |model, ctx| {
-            model.rename_brain(brain("globex"), brain("globex2"), ctx)
+            model.rename_brain(brain("globex"), brain("globex2"), false, ctx)
         });
         assert_eq!(
             next_outcome(&events).await,
@@ -340,7 +344,7 @@ fn brain_page_operations_run_the_gaze_commands_and_rewrite_open_bindings() {
         );
 
         brains.update(&mut app, |model, ctx| {
-            model.merge_brain(brain("globex2"), brain("acme"), ctx)
+            model.merge_brain(brain("globex2"), brain("acme"), true, ctx)
         });
         assert!(matches!(
             next_outcome(&events).await,
@@ -393,7 +397,7 @@ fn brain_page_operations_run_the_gaze_commands_and_rewrite_open_bindings() {
             vec![
                 "brain create hooli --title Hooli --json",
                 "brain rename globex globex2 --json",
-                "brain merge globex2 acme --json",
+                "brain merge globex2 acme --share --json",
                 "brain rm initech --json",
                 "brain rm initech --force --json",
                 "pending assign p_7k2m9x acme --json",
@@ -421,7 +425,7 @@ fn failed_gaze_operation_leaves_open_bindings_untouched() {
         });
 
         brains.update(&mut app, |model, ctx| {
-            model.rename_brain(brain("acme"), brain("taken"), ctx)
+            model.rename_brain(brain("acme"), brain("taken"), false, ctx)
         });
 
         assert_eq!(

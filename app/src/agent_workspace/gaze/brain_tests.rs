@@ -51,6 +51,14 @@ fn share_flag_is_added_only_when_requested() {
         merge_args_sharing(&brain("globex"), &brain("acme"), true),
         vec!["brain", "merge", "globex", "acme", "--share"]
     );
+    assert_eq!(
+        rename_args_sharing(&brain("globex"), &brain("acme"), false),
+        vec!["brain", "rename", "globex", "acme"]
+    );
+    assert_eq!(
+        rename_args_sharing(&brain("globex"), &brain("acme"), true),
+        vec!["brain", "rename", "globex", "acme", "--share"]
+    );
 }
 
 #[cfg(unix)]

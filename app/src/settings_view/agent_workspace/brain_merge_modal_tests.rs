@@ -28,3 +28,13 @@ fn merge_never_offers_the_source_brain() {
 
     assert_eq!(options, vec![(brain("globex"), false)]);
 }
+
+#[test]
+fn shared_or_unknown_destination_needs_consent_before_picking() {
+    assert_eq!(pick_share(Sharing::Private, false), Some(false));
+    assert_eq!(pick_share(Sharing::Private, true), Some(false));
+    assert_eq!(pick_share(Sharing::Shared, false), None);
+    assert_eq!(pick_share(Sharing::Shared, true), Some(true));
+    assert_eq!(pick_share(Sharing::Unknown, false), None);
+    assert_eq!(pick_share(Sharing::Unknown, true), Some(true));
+}

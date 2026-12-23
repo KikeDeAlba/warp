@@ -26,6 +26,7 @@ use crate::agent_workspace;
 use crate::agent_workspace::brains::picker::{
     BrainsPicker, BrainsPickerEvent, BrainsPickerOptions,
 };
+use crate::agent_workspace::brains::sharing::{Sharing, SharingSnapshot};
 use crate::agent_workspace::brains::{
     BrainChange, BrainsModel, BrainsModelEvent, apply_brain_change, error_message,
 };
@@ -328,8 +329,10 @@ impl BrainsPageView {
                 let mode = BrainNameMode::Rename {
                     from: brain.clone(),
                 };
+                let sharing = Self::sharing_snapshot(ctx);
                 self.name_modal
-                    .update(ctx, |modal, ctx| modal.open(mode, ctx));
+                    .update(ctx, |modal, ctx| modal.open(mode, sharing, ctx));
+                self.update_brains(ctx, |model, ctx| model.refresh_sharing(ctx));
             }
             BrainDetailEvent::Merge(brain) => {
                 self.form = Some(InlineForm::Picker);
@@ -337,8 +340,11 @@ impl BrainsPageView {
                 let purpose = BrainPickerPurpose::Merge {
                     from: brain.clone(),
                 };
-                self.picker
-                    .update(ctx, |picker, ctx| picker.open(purpose, &known, &[], ctx));
+                let sharing = Self::sharing_snapshot(ctx);
+                self.picker.update(ctx, |picker, ctx| {
+                    picker.open(purpose, &known, &[], &sharing, ctx)
+                });
+                self.update_brains(ctx, |model, ctx| model.refresh_sharing(ctx));
             }
             BrainDetailEvent::Changed => {
                 self.update_brains(ctx, |model, ctx| model.refresh_brains(ctx));
@@ -447,11 +453,11 @@ impl BrainsPageView {
             Vec::new()
         };
         let plan = merge_plan(&brains, &mode.selected, &target);
-        let shared = is_shared_brain(&brains, &self.status, &target);
-        if plan.sources.is_empty() || !merge_allowed(shared, mode.share) {
+        let sharing = brain_sharing(ctx, &target);
+        if plan.sources.is_empty() || !sharing.allows(mode.share) {
             return;
         }
-        let share = shared && mode.share;
+        let share = sharing.share_flag(mode.share);
         mode.running = true;
         mode.confirming = false;
         mode.results.clear();
@@ -504,7 +510,10 @@ impl BrainsPageView {
         let future = gaze_status::gaze_status(&client, ctx);
         ctx.spawn(future, |me, result, ctx| {
             me.status = match result {
-                Ok(status) => StatusState::Loaded(status),
+                Ok(status) => {
+                    me.update_brains(ctx, |model, ctx| model.set_status(&status, ctx));
+                    StatusState::Loaded(status)
+                }
                 Err(err) if is_status_unsupported(&err) => StatusState::Unsupported,
                 Err(err) => StatusState::Failed(error_message(&err)),
             };
@@ -544,14 +553,20 @@ impl BrainsPageView {
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            BrainNameModalEvent::Submit { mode, name, title } => {
-                let (mode, name, title) = (mode.clone(), name.clone(), title.clone());
+            BrainNameModalEvent::Submit {
+                mode,
+                name,
+                title,
+                share,
+            } => {
+                let (mode, name, title, share) =
+                    (mode.clone(), name.clone(), title.clone(), *share);
                 if matches!(mode, BrainNameMode::Rename { .. }) {
                     self.follow_brain = Some(name.clone());
                 }
                 self.update_brains(ctx, move |model, ctx| match mode {
                     BrainNameMode::Create => model.create_brain(name, title, ctx),
-                    BrainNameMode::Rename { from } => model.rename_brain(from, name, ctx),
+                    BrainNameMode::Rename { from } => model.rename_brain(from, name, share, ctx),
                 });
             }
             BrainNameModalEvent::Cancel => {
@@ -563,13 +578,19 @@ impl BrainsPageView {
 
     fn handle_picker_event(&mut self, event: &BrainPickerEvent, ctx: &mut ViewContext<Self>) {
         match event {
-            BrainPickerEvent::Picked { purpose, brain } => {
-                let (purpose, brain) = (purpose.clone(), brain.clone());
+            BrainPickerEvent::Picked {
+                purpose,
+                brain,
+                share,
+            } => {
+                let (purpose, brain, share) = (purpose.clone(), brain.clone(), *share);
                 if matches!(purpose, BrainPickerPurpose::Merge { .. }) {
                     self.follow_brain = Some(brain.clone());
                 }
                 self.update_brains(ctx, move |model, ctx| match purpose {
-                    BrainPickerPurpose::Merge { from } => model.merge_brain(from, brain, ctx),
+                    BrainPickerPurpose::Merge { from } => {
+                        model.merge_brain(from, brain, share, ctx)
+                    }
                     BrainPickerPurpose::Assign { pending_id, .. } => {
                         model.assign_pending(pending_id, brain, ctx)
                     }
@@ -621,6 +642,14 @@ impl BrainsPageView {
         if !ctx.has_singleton_model::<BrainsModel>() {
             return Vec::new();
         }
+    fn sharing_snapshot(ctx: &AppContext) -> SharingSnapshot {
+        if ctx.has_singleton_model::<BrainsModel>() {
+            BrainsModel::as_ref(ctx).sharing_snapshot()
+        } else {
+            SharingSnapshot::default()
+        }
+    }
+
         BrainsModel::as_ref(ctx)
             .brains()
             .iter()
@@ -1040,30 +1069,6 @@ pub fn merge_plan(brains: &[Brain], selected: &[BrainName], target: &BrainName) 
     plan
 }
 
-fn is_shared_brain(brains: &[Brain], status: &StatusState, brain: &BrainName) -> bool {
-    if brains
-        .iter()
-        .any(|known| known.name == brain.as_str() && known.shared)
-    {
-        return true;
-    }
-    match status {
-        StatusState::Loaded(status) => status
-            .p2p
-            .projects
-            .iter()
-            .any(|project| project == brain.as_str()),
-        StatusState::Unknown
-        | StatusState::Loading
-        | StatusState::Unsupported
-        | StatusState::Failed(_) => false,
-    }
-}
-
-pub fn merge_allowed(target_shared: bool, share: bool) -> bool {
-    !target_shared || share
-}
-
 pub fn merge_summary(plan: &MergePlan, target: &BrainName) -> String {
     let sources = plan
         .sources
@@ -1104,6 +1109,14 @@ pub fn merge_report(
                 results.len(),
                 failed.join(", ")
             ),
+pub(super) fn brain_sharing(app: &AppContext, brain: &BrainName) -> Sharing {
+    if app.has_singleton_model::<BrainsModel>() {
+        BrainsModel::as_ref(app).sharing(brain.as_str())
+    } else {
+        Sharing::Unknown
+    }
+}
+
             false,
         )
     }
@@ -1180,9 +1193,9 @@ impl BrainListWidget {
                 ButtonVariant::Secondary
             };
             let label = if mode.selected.contains(&brain) {
-                format!("{brain} (selected)")
+                format!("{marked} (selected)")
             } else {
-                brain.to_string()
+                marked
             };
             targets.add_child(render_button(
                 appearance,
@@ -1201,9 +1214,11 @@ impl BrainListWidget {
         let mut buttons = Flex::row().with_spacing(8.);
         match &plan {
             Some((target, plan)) if !plan.sources.is_empty() => {
+            let marked = brain_sharing(app, &brain).destination_label(brain.as_str());
                 column.add_child(body_text(appearance, merge_summary(plan, target)));
-                let shared = is_shared_brain(brains, &view.status, target);
-                if shared {
+                let sharing = brain_sharing(app, target);
+                if let Some(message) = sharing.consent_message(target.as_str()) {
+                    column.add_child(secondary_text(appearance, message));
                     column.add_child(
                         appearance
                             .ui_builder()
@@ -1211,7 +1226,7 @@ impl BrainListWidget {
                             .with_label(
                                 appearance
                                     .ui_builder()
-                                    .span("Share merged notes with peers".to_owned()),
+                                    .span(sharing.consent_checkbox_label()),
                             )
                             .check(mode.share)
                             .build()
@@ -1221,12 +1236,10 @@ impl BrainListWidget {
                             .finish(),
                     );
                 }
-                if !merge_allowed(shared, mode.share) {
+                if !sharing.allows(mode.share) {
                     column.add_child(secondary_text(
                         appearance,
-                        format!(
-                            "{target} is shared with P2P peers, so the merged notes would reach them. Tick \"Share merged notes with peers\" to merge into it, or pick another brain."
-                        ),
+                        "Tick the box above to merge into it, or pick another brain.",
                     ));
                     buttons.add_child(render_button(
                         appearance,
@@ -1533,8 +1546,9 @@ impl TypedActionView for BrainsPageView {
             }
             BrainsPageAction::OpenCreate => {
                 self.form = Some(InlineForm::Name);
-                self.name_modal
-                    .update(ctx, |modal, ctx| modal.open(BrainNameMode::Create, ctx));
+                self.name_modal.update(ctx, |modal, ctx| {
+                    modal.open(BrainNameMode::Create, SharingSnapshot::default(), ctx)
+                });
             }
             BrainsPageAction::OpenBrain(brain) => self.open_detail(brain.clone(), ctx),
             BrainsPageAction::StartMerge => self.start_merge(ctx),
@@ -1585,7 +1599,10 @@ impl TypedActionView for BrainsPageView {
                     pending_id: note.id,
                 };
                 self.picker.update(ctx, |picker, ctx| {
-                    picker.open(purpose, &known, &suggested, ctx)
+                    picker.open(purpose, &known, &suggested, &sharing, ctx)
+                if !matches!(self.status, StatusState::Loaded(_)) {
+                    self.load_status(ctx);
+                }
                 });
             }
             BrainsPageAction::Discard(id) => {
@@ -1610,6 +1627,7 @@ impl View for BrainsPageView {
 
 impl SettingsPageMeta for BrainsPageView {
     fn section() -> SettingsSection {
+                let sharing = Self::sharing_snapshot(ctx);
         SettingsSection::WorkspaceBrains
     }
 
