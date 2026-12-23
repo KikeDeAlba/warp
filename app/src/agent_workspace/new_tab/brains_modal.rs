@@ -1,70 +1,93 @@
-//! Multi-selection of the brains a new agent tab starts with, opened from the new-tab chooser.
+use std::path::PathBuf;
+use std::time::Duration;
 
+use warp_completer::completer::{
+    self as completer, CompleterOptions, CompletionsFallbackStrategy, EngineFileType, MatchStrategy,
+};
+use warp_editor::editor::NavigationKey;
+use warpui::r#async::Timer;
 use warpui::elements::{
-    Container, CrossAxisAlignment, Element, Flex, MouseStateHandle, ParentElement, Text, Wrap,
+    ChildView, Container, CrossAxisAlignment, Element, Flex, Hoverable, MouseStateHandle,
+    ParentElement, Text,
 };
 use warpui::keymap::FixedBinding;
 use warpui::keymap::macros::*;
+use warpui::platform::Cursor;
 use warpui::ui_components::button::ButtonVariant;
-use warpui::ui_components::components::UiComponent as _;
+use warpui::ui_components::components::{UiComponent as _, UiComponentStyles};
 use warpui::{
     AppContext, Entity, FocusContext, SingletonEntity as _, TypedActionView, View, ViewContext,
+    ViewHandle,
 };
 
 use super::LaunchSpec;
-use crate::agent_workspace::gaze::types::Brain;
+use super::directory::{
+    self, DirectoryError, DirectorySuggestion, completion_line, directory_suggestions,
+    display_directory, resolve_directory,
+};
+use crate::agent_workspace::brains::picker::{
+    BrainsPicker, BrainsPickerEvent, BrainsPickerOptions,
+};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
+use crate::completer::SessionContext;
+use crate::editor::{
+    EditOrigin, EditorView, Event as EditorEvent, PropagateAndNoOpNavigationKeys,
+    SingleLineEditorOptions, TextOptions,
+};
 
-pub const NO_MEMORY_LABEL: &str = "None (no memory)";
+pub const OPEN_LABEL: &str = "Open";
+pub const CANCEL_LABEL: &str = "Cancel";
+pub const BRAINS_HEADING: &str = "Brains for this tab";
+pub const DIRECTORY_HEADING: &str = "Directory";
+pub const DIRECTORY_PLACEHOLDER: &str = "~/projects/acme";
+
+const MODAL_CONTEXT: &str = "AgentWorkspaceBrainsLaunchModal";
 
 pub fn init(app: &mut AppContext) {
     app.register_fixed_bindings(vec![
-        FixedBinding::new(
-            "escape",
-            BrainsLaunchAction::Cancel,
-            id!("AgentWorkspaceBrainsLaunchModal"),
-        ),
-        FixedBinding::new(
-            "enter",
-            BrainsLaunchAction::Launch,
-            id!("AgentWorkspaceBrainsLaunchModal"),
-        ),
+        FixedBinding::new("escape", BrainsLaunchAction::Cancel, id!(MODAL_CONTEXT)),
+        FixedBinding::new("enter", BrainsLaunchAction::Launch, id!(MODAL_CONTEXT)),
     ]);
 }
 
-/// Brains the modal offers: known brains in gaze's order, then default brains gaze did not list.
-pub fn brain_options(known: &[Brain], defaults: &[BrainName]) -> Vec<BrainName> {
-    let mut options: Vec<BrainName> = known
-        .iter()
-        .filter_map(|brain| BrainName::new(brain.name.as_str()).ok())
-        .collect();
-    for brain in defaults {
-        if !options.contains(brain) {
-            options.push(brain.clone());
-        }
-    }
-    options
+#[derive(Clone)]
+pub struct LaunchRequest {
+    pub spec: LaunchSpec,
+    pub defaults: Vec<BrainName>,
+    pub offers_brains: bool,
+    pub ask_directory: bool,
+    pub directory: Option<PathBuf>,
+    pub completion: Option<SessionContext>,
 }
 
-/// Toggles `brain` in `selected`, keeping the options order.
-pub fn toggle_selection(
-    options: &[BrainName],
-    selected: &[BrainName],
-    brain: &BrainName,
-) -> Vec<BrainName> {
-    options
-        .iter()
-        .filter(|option| {
-            let was_selected = selected.contains(option);
-            if *option == brain {
-                !was_selected
-            } else {
-                was_selected
-            }
-        })
-        .cloned()
-        .collect()
+pub fn launch_spec(
+    spec: &LaunchSpec,
+    brains: Option<&[BrainName]>,
+    cwd: Option<PathBuf>,
+) -> LaunchSpec {
+    LaunchSpec {
+        brains: brains
+            .map(<[BrainName]>::to_vec)
+            .or_else(|| spec.brains.clone()),
+        cwd: cwd.or_else(|| spec.cwd.clone()),
+        ..spec.clone()
+    }
+}
+
+pub const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(150);
+
+pub fn next_suggestion(current: Option<usize>, len: usize, forward: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match (current, forward) {
+        (None, true) => Some(0),
+        (None, false) => Some(len - 1),
+        (Some(index), true) => Some((index + 1) % len),
+        (Some(0), false) => None,
+        (Some(index), false) => Some(index.min(len) - 1),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,79 +98,370 @@ pub enum BrainsLaunchEvent {
 
 #[derive(Clone, Debug)]
 pub enum BrainsLaunchAction {
-    Toggle(usize),
-    ClearAll,
     Launch,
     Cancel,
+    AcceptSuggestion(usize),
 }
 
-struct BrainOption {
-    brain: BrainName,
-    mouse_state: MouseStateHandle,
+struct ActiveRequest {
+    spec: LaunchSpec,
+    offers_brains: bool,
+    ask_directory: bool,
+    base: Option<PathBuf>,
+    completion: Option<SessionContext>,
 }
 
 pub struct BrainsLaunchModal {
-    spec: Option<LaunchSpec>,
-    options: Vec<BrainOption>,
-    selected: Vec<BrainName>,
-    none_button: MouseStateHandle,
+    request: Option<ActiveRequest>,
+    picker: ViewHandle<BrainsPicker>,
+    directory: ViewHandle<EditorView>,
+    directory_error: Option<DirectoryError>,
+    suggestions: Vec<DirectorySuggestion>,
+    suggestion_rows: Vec<MouseStateHandle>,
+    selected_suggestion: Option<usize>,
+    completion_generation: u64,
     launch_button: MouseStateHandle,
     cancel_button: MouseStateHandle,
 }
 
 impl BrainsLaunchModal {
-    pub fn new(_ctx: &mut ViewContext<Self>) -> Self {
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        let picker = ctx.add_typed_action_view(|ctx| {
+            BrainsPicker::new(BrainsPickerOptions::launch_modal(), ctx)
+        });
+        ctx.subscribe_to_view(&picker, |me, _, event, ctx| {
+            me.handle_picker_event(event, ctx);
+        });
+        let directory = ctx.add_typed_action_view(|ctx| {
+            let appearance = Appearance::as_ref(ctx);
+            let mut editor = EditorView::single_line(
+                SingleLineEditorOptions {
+                    text: TextOptions::ui_text(Some(appearance.ui_font_size()), appearance),
+                    propagate_and_no_op_vertical_navigation_keys:
+                        PropagateAndNoOpNavigationKeys::Always,
+                    ..Default::default()
+                },
+                ctx,
+            );
+            editor.set_placeholder_text(DIRECTORY_PLACEHOLDER, ctx);
+            editor
+        });
+        ctx.subscribe_to_view(&directory, |me, _, event, ctx| {
+            me.handle_directory_event(event, ctx);
+        });
         Self {
-            spec: None,
-            options: Vec::new(),
-            selected: Vec::new(),
-            none_button: MouseStateHandle::default(),
+            request: None,
+            picker,
+            directory,
+            directory_error: None,
+            suggestions: Vec::new(),
+            suggestion_rows: Vec::new(),
+            selected_suggestion: None,
+            completion_generation: 0,
             launch_button: MouseStateHandle::default(),
             cancel_button: MouseStateHandle::default(),
         }
     }
 
-    /// Prepares the modal for `spec` with the default brains preselected.
-    pub fn open(
-        &mut self,
-        spec: LaunchSpec,
-        known: &[Brain],
-        defaults: &[BrainName],
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let options = brain_options(known, defaults);
-        self.selected = options
-            .iter()
-            .filter(|brain| defaults.contains(brain))
-            .cloned()
-            .collect();
-        self.options = options
-            .into_iter()
-            .map(|brain| BrainOption {
-                brain,
-                mouse_state: MouseStateHandle::default(),
-            })
-            .collect();
-        self.spec = Some(spec);
-        ctx.focus_self();
+    pub fn open(&mut self, request: LaunchRequest, ctx: &mut ViewContext<Self>) {
+        let home = dirs::home_dir();
+        let base = directory::initial_directory(request.directory.clone(), home.clone());
+        let initial_text = base
+            .as_deref()
+            .map(|path| display_directory(path, home.as_deref()))
+            .unwrap_or_default();
+        self.directory.update(ctx, |editor, ctx| {
+            editor.set_buffer_text(&initial_text, ctx)
+        });
+        self.picker
+            .update(ctx, |picker, ctx| picker.open(&request.defaults, ctx));
+        self.request = Some(ActiveRequest {
+            spec: request.spec,
+            offers_brains: request.offers_brains,
+            ask_directory: request.ask_directory,
+            base,
+            completion: request.completion,
+        });
+        self.directory_error = None;
+        self.clear_suggestions();
+        if request.offers_brains {
+            self.picker
+                .update(ctx, |picker, ctx| picker.focus_search(ctx));
+        } else if request.ask_directory {
+            ctx.focus(&self.directory);
+        } else {
+            ctx.focus_self();
+        }
         ctx.notify();
     }
 
-    fn option_names(&self) -> Vec<BrainName> {
-        self.options
-            .iter()
-            .map(|option| option.brain.clone())
-            .collect()
+    fn clear_suggestions(&mut self) {
+        self.completion_generation += 1;
+        self.suggestions.clear();
+        self.suggestion_rows.clear();
+        self.selected_suggestion = None;
+    }
+
+    fn directory_text(&self, ctx: &AppContext) -> String {
+        self.directory.as_ref(ctx).buffer_text(ctx)
+    }
+
+    fn resolve(&self, ctx: &AppContext) -> Result<PathBuf, DirectoryError> {
+        let base = self
+            .request
+            .as_ref()
+            .and_then(|request| request.base.clone());
+        resolve_directory(
+            &self.directory_text(ctx),
+            dirs::home_dir().as_deref(),
+            base.as_deref(),
+        )
+    }
+
+    fn handle_picker_event(&mut self, event: &BrainsPickerEvent, ctx: &mut ViewContext<Self>) {
+        match event {
+            BrainsPickerEvent::Submit => self.launch(ctx),
+            BrainsPickerEvent::Close => self.cancel(ctx),
+            BrainsPickerEvent::Changed(_) | BrainsPickerEvent::Manage => {}
+        }
+    }
+
+    fn handle_directory_event(&mut self, event: &EditorEvent, ctx: &mut ViewContext<Self>) {
+        match event {
+            EditorEvent::Edited(EditOrigin::UserTyped | EditOrigin::UserInitiated) => {
+                self.directory_error = None;
+                self.request_suggestions(ctx);
+                ctx.notify();
+            }
+            EditorEvent::Navigate(NavigationKey::Down) => {
+                self.selected_suggestion =
+                    next_suggestion(self.selected_suggestion, self.suggestions.len(), true);
+                ctx.notify();
+            }
+            EditorEvent::Navigate(NavigationKey::Up) => {
+                self.selected_suggestion =
+                    next_suggestion(self.selected_suggestion, self.suggestions.len(), false);
+                ctx.notify();
+            }
+            EditorEvent::Navigate(NavigationKey::Tab) => {
+                if self.suggestions.is_empty() {
+                    self.focus_after_directory(ctx);
+                } else {
+                    let index = self.selected_suggestion.unwrap_or(0);
+                    self.accept_suggestion(index, ctx);
+                }
+            }
+            EditorEvent::Enter => match self.selected_suggestion {
+                Some(index) => self.accept_suggestion(index, ctx),
+                None => self.launch(ctx),
+            },
+            EditorEvent::Escape => {
+                if self.suggestions.is_empty() {
+                    self.cancel(ctx);
+                } else {
+                    self.clear_suggestions();
+                    ctx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn accept_suggestion(&mut self, index: usize, ctx: &mut ViewContext<Self>) {
+        let Some(suggestion) = self.suggestions.get(index).cloned() else {
+            return;
+        };
+        self.directory.update(ctx, |editor, ctx| {
+            editor.set_buffer_text(&suggestion.value, ctx)
+        });
+        self.directory_error = None;
+        self.request_suggestions(ctx);
+        ctx.focus(&self.directory);
+        ctx.notify();
+    }
+
+    fn focus_after_directory(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .request
+            .as_ref()
+            .is_some_and(|request| request.offers_brains)
+        {
+            self.picker
+                .update(ctx, |picker, ctx| picker.focus_search(ctx));
+        } else {
+            ctx.focus_self();
+        }
+        ctx.notify();
+    }
+
+    fn request_suggestions(&mut self, ctx: &mut ViewContext<Self>) {
+        self.clear_suggestions();
+        let generation = self.completion_generation;
+        ctx.spawn(Timer::after(SUGGESTION_DEBOUNCE), move |me, _, ctx| {
+            if me.completion_generation == generation {
+                me.fetch_suggestions(ctx);
+            }
+        });
+    }
+
+    fn fetch_suggestions(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some(context) = self
+            .request
+            .as_ref()
+            .and_then(|request| request.completion.clone())
+        else {
+            return;
+        };
+        let input = self.directory_text(ctx);
+        if input.trim().is_empty() {
+            return;
+        }
+        let generation = self.completion_generation;
+        let line = completion_line(&input);
+        ctx.spawn(
+            async move {
+                let options = CompleterOptions {
+                    match_strategy: MatchStrategy::CaseInsensitive,
+                    fallback_strategy: CompletionsFallbackStrategy::FilePaths,
+                    suggest_file_path_completions_only: true,
+                    parse_quotes_as_literals: false,
+                };
+                let results =
+                    completer::suggestions(&line, line.len(), None, options, &context).await?;
+                let start = results.replacement_span.start();
+                let end = results.replacement_span.end();
+                let candidates: Vec<(String, String, bool)> = results
+                    .suggestions
+                    .into_iter()
+                    .map(|matched| {
+                        let suggestion = matched.suggestion;
+                        (
+                            suggestion.display.to_string(),
+                            suggestion.replacement.to_string(),
+                            suggestion.file_type == Some(EngineFileType::Directory),
+                        )
+                    })
+                    .collect();
+                Some((input, start, end, candidates))
+            },
+            move |me, result, ctx| {
+                if me.completion_generation != generation {
+                    return;
+                }
+                let Some((input, start, end, candidates)) = result else {
+                    return;
+                };
+                me.suggestions = directory_suggestions(
+                    &input,
+                    start,
+                    end,
+                    candidates.iter().map(|(display, value, is_dir)| {
+                        (display.as_str(), value.as_str(), *is_dir)
+                    }),
+                );
+                me.suggestion_rows = me
+                    .suggestions
+                    .iter()
+                    .map(|_| MouseStateHandle::default())
+                    .collect();
+                ctx.notify();
+            },
+        );
     }
 
     fn launch(&mut self, ctx: &mut ViewContext<Self>) {
-        let Some(spec) = self.spec.take() else {
+        let Some(request) = self.request.as_ref() else {
             return;
         };
-        ctx.emit(BrainsLaunchEvent::Launch(LaunchSpec {
-            brains: Some(self.selected.clone()),
-            ..spec
-        }));
+        let cwd = if request.ask_directory {
+            match self.resolve(ctx) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    self.directory_error = Some(error);
+                    ctx.focus(&self.directory);
+                    ctx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let selected = request
+            .offers_brains
+            .then(|| self.picker.as_ref(ctx).selected().to_vec());
+        let spec = launch_spec(&request.spec, selected.as_deref(), cwd);
+        self.request = None;
+        self.clear_suggestions();
+        ctx.emit(BrainsLaunchEvent::Launch(spec));
+    }
+
+    fn cancel(&mut self, ctx: &mut ViewContext<Self>) {
+        self.request = None;
+        self.clear_suggestions();
+        ctx.emit(BrainsLaunchEvent::Cancel);
+    }
+
+    fn render_directory(&self, appearance: &Appearance) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let font = appearance.ui_font_family();
+        let font_size = appearance.ui_builder().ui_font_size();
+        let mut column = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_spacing(6.)
+            .with_child(
+                Text::new(DIRECTORY_HEADING.to_owned(), font, font_size)
+                    .with_color(theme.active_ui_text_color().into())
+                    .finish(),
+            )
+            .with_child(
+                appearance
+                    .ui_builder()
+                    .text_input(self.directory.clone())
+                    .with_style(UiComponentStyles {
+                        background: Some(theme.surface_2().into()),
+                        ..Default::default()
+                    })
+                    .build()
+                    .finish(),
+            );
+        for (index, (suggestion, state)) in self
+            .suggestions
+            .iter()
+            .zip(self.suggestion_rows.iter())
+            .enumerate()
+        {
+            let selected = self.selected_suggestion == Some(index);
+            let label = suggestion.display.clone();
+            let text_color = theme.active_ui_text_color();
+            let selected_fill = theme.surface_2();
+            let row = Hoverable::new(state.clone(), move |hover| {
+                let mut container = Container::new(
+                    Text::new_inline(label.clone(), font, font_size)
+                        .with_color(text_color.into())
+                        .finish(),
+                )
+                .with_horizontal_padding(8.)
+                .with_vertical_padding(3.);
+                if selected || hover.is_hovered() {
+                    container = container.with_background(selected_fill);
+                }
+                container.finish()
+            })
+            .with_cursor(Cursor::PointingHand)
+            .on_click(move |ctx, _, _| {
+                ctx.dispatch_typed_action(BrainsLaunchAction::AcceptSuggestion(index))
+            })
+            .finish();
+            column.add_child(row);
+        }
+        if let Some(error) = self.directory_error {
+            column.add_child(
+                Text::new(error.message().to_owned(), font, font_size - 1.)
+                    .with_color(theme.ui_error_color())
+                    .finish(),
+            );
+        }
+        column.finish()
     }
 }
 
@@ -160,23 +474,9 @@ impl TypedActionView for BrainsLaunchModal {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
-            BrainsLaunchAction::Toggle(index) => {
-                let Some(brain) = self.options.get(*index).map(|option| option.brain.clone())
-                else {
-                    return;
-                };
-                self.selected = toggle_selection(&self.option_names(), &self.selected, &brain);
-                ctx.notify();
-            }
-            BrainsLaunchAction::ClearAll => {
-                self.selected.clear();
-                ctx.notify();
-            }
             BrainsLaunchAction::Launch => self.launch(ctx),
-            BrainsLaunchAction::Cancel => {
-                self.spec = None;
-                ctx.emit(BrainsLaunchEvent::Cancel);
-            }
+            BrainsLaunchAction::Cancel => self.cancel(ctx),
+            BrainsLaunchAction::AcceptSuggestion(index) => self.accept_suggestion(*index, ctx),
         }
     }
 }
@@ -197,22 +497,22 @@ fn button(
         .finish()
 }
 
-fn toggle_variant(selected: bool) -> ButtonVariant {
-    if selected {
-        ButtonVariant::Accent
-    } else {
-        ButtonVariant::Secondary
-    }
-}
-
 impl View for BrainsLaunchModal {
     fn ui_name() -> &'static str {
-        "AgentWorkspaceBrainsLaunchModal"
+        MODAL_CONTEXT
     }
 
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
-        if focus_ctx.is_self_focused() {
-            ctx.focus_self();
+        if !focus_ctx.is_self_focused() {
+            return;
+        }
+        match self.request.as_ref() {
+            Some(request) if request.offers_brains => {
+                self.picker
+                    .update(ctx, |picker, ctx| picker.focus_search(ctx));
+            }
+            Some(request) if request.ask_directory => ctx.focus(&self.directory),
+            _ => {}
         }
     }
 
@@ -220,59 +520,52 @@ impl View for BrainsLaunchModal {
         let appearance = Appearance::as_ref(app);
         let theme = appearance.theme();
         let font_size = appearance.ui_builder().ui_font_size();
-        let text = |content: &str| {
-            Text::new(content.to_owned(), appearance.ui_font_family(), font_size)
+        let (offers_brains, ask_directory) =
+            self.request.as_ref().map_or((false, false), |request| {
+                (request.offers_brains, request.ask_directory)
+            });
+
+        let mut column = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_spacing(12.);
+        if offers_brains {
+            column.add_child(
+                Text::new(
+                    BRAINS_HEADING.to_owned(),
+                    appearance.ui_font_family(),
+                    font_size,
+                )
                 .with_color(theme.active_ui_text_color().into())
-                .finish()
-        };
-
-        let mut options = Wrap::row().with_spacing(6.).with_run_spacing(6.);
-        options.add_child(button(
-            appearance,
-            NO_MEMORY_LABEL,
-            toggle_variant(self.selected.is_empty()),
-            self.none_button.clone(),
-            BrainsLaunchAction::ClearAll,
-        ));
-        for (index, option) in self.options.iter().enumerate() {
-            options.add_child(button(
-                appearance,
-                option.brain.as_str(),
-                toggle_variant(self.selected.contains(&option.brain)),
-                option.mouse_state.clone(),
-                BrainsLaunchAction::Toggle(index),
-            ));
-        }
-
-        let buttons = Flex::row()
-            .with_spacing(8.)
-            .with_child(button(
-                appearance,
-                "Launch",
-                ButtonVariant::Accent,
-                self.launch_button.clone(),
-                BrainsLaunchAction::Launch,
-            ))
-            .with_child(button(
-                appearance,
-                "Cancel",
-                ButtonVariant::Secondary,
-                self.cancel_button.clone(),
-                BrainsLaunchAction::Cancel,
-            ))
-            .finish();
-
-        Container::new(
-            Flex::column()
-                .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .with_spacing(12.)
-                .with_child(text("Brains for this tab"))
-                .with_child(options.finish())
-                .with_child(buttons)
                 .finish(),
-        )
-        .with_uniform_padding(16.)
-        .finish()
+            );
+            column.add_child(ChildView::new(&self.picker).finish());
+        }
+        if ask_directory {
+            column.add_child(self.render_directory(appearance));
+        }
+        column.add_child(
+            Flex::row()
+                .with_spacing(8.)
+                .with_child(button(
+                    appearance,
+                    OPEN_LABEL,
+                    ButtonVariant::Accent,
+                    self.launch_button.clone(),
+                    BrainsLaunchAction::Launch,
+                ))
+                .with_child(button(
+                    appearance,
+                    CANCEL_LABEL,
+                    ButtonVariant::Secondary,
+                    self.cancel_button.clone(),
+                    BrainsLaunchAction::Cancel,
+                ))
+                .finish(),
+        );
+
+        Container::new(column.finish())
+            .with_uniform_padding(16.)
+            .finish()
     }
 }
 

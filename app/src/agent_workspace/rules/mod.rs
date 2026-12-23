@@ -8,7 +8,7 @@ use warpui::{Entity, ModelContext, SingletonEntity};
 
 use super::accounts::{AccountStore, AccountStoreEvent};
 use super::paths::WorkspacePaths;
-use super::settings::{AgentWorkspaceSettings, RulesTarget};
+use super::settings::{AgentWorkspaceSettings, RulesTarget, clamp_max_parallel_subagents};
 
 pub mod managed_block;
 pub mod render;
@@ -152,6 +152,14 @@ impl RulesSync {
         rules_destinations(&account_locations(ctx), global.as_ref(), &targets)
     }
 
+    pub fn max_parallel_subagents(ctx: &warpui::AppContext) -> u32 {
+        clamp_max_parallel_subagents(
+            *AgentWorkspaceSettings::as_ref(ctx)
+                .max_parallel_subagents
+                .value(),
+        )
+    }
+
     fn sync_if_automatic(&mut self, ctx: &mut ModelContext<Self>) {
         if *AgentWorkspaceSettings::as_ref(ctx).auto_sync.value() {
             self.sync_now(ctx);
@@ -174,11 +182,12 @@ impl RulesSync {
             return;
         };
         let destinations = Self::destinations(ctx);
+        let max_parallel = Self::max_parallel_subagents(ctx);
         self.status = RulesSyncStatus::Syncing;
         ctx.emit(RulesSyncEvent::Started);
         ctx.notify();
         ctx.spawn(
-            async move { run_sync(&paths, &destinations) },
+            async move { run_sync(&paths, &destinations, max_parallel) },
             |me, outcome, ctx| {
                 match outcome {
                     SyncRun::SourceMissing => {
@@ -209,12 +218,17 @@ enum SyncRun {
     Done(Vec<TargetResult>),
 }
 
-fn run_sync(paths: &WorkspacePaths, destinations: &[RulesDestination]) -> SyncRun {
+fn run_sync(
+    paths: &WorkspacePaths,
+    destinations: &[RulesDestination],
+    max_parallel_subagents: u32,
+) -> SyncRun {
     let source = match std::fs::read_to_string(paths.rules_source()) {
         Ok(source) => source,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return SyncRun::SourceMissing,
         Err(err) => return SyncRun::Failed(err.to_string()),
     };
+    let source = render::substitute_placeholders(&source, max_parallel_subagents);
     let results = sync::sync_rules(&source, destinations);
     for result in results.iter().filter(|result| result.outcome.is_failure()) {
         safe_warn!(
@@ -256,3 +270,7 @@ impl Entity for RulesSync {
 }
 
 impl SingletonEntity for RulesSync {}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

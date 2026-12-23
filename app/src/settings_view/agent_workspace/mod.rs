@@ -14,11 +14,13 @@ use crate::view_components::ToastFlavor;
 pub mod account_name_modal;
 pub mod accounts_page;
 pub mod agents_page;
+pub mod brain_detail_view;
 pub mod brain_merge_modal;
 pub mod brain_name_modal;
 pub mod brains_page;
 pub mod custom_agent_modal;
 pub mod rules_page;
+pub mod subagent_form_modal;
 pub mod subagents_page;
 
 /// Events every agent workspace page can emit; the settings view forwards them.

@@ -736,16 +736,18 @@ impl TabData {
         menu_items
     }
 
+    pub fn agent_workspace_session(&self, ctx: &AppContext) -> Option<SessionId> {
+        self.pane_group
+            .as_ref(ctx)
+            .active_session_uuid(ctx)
+            .and_then(|uuid| SessionId::from_pane_uuid(&uuid))
+    }
+
     fn agent_workspace_menu_items(&self, ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
         if !agent_workspace::is_enabled() {
             return vec![];
         }
-        let session = self
-            .pane_group
-            .as_ref(ctx)
-            .active_session_uuid(ctx)
-            .and_then(|uuid| SessionId::from_pane_uuid(&uuid));
-        agent_workspace::brains::tab_menu_items(session, ctx)
+        agent_workspace::brains::tab_menu_items(self.agent_workspace_session(ctx), ctx)
     }
 
     fn pane_name_menu_items(

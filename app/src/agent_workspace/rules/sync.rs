@@ -5,7 +5,7 @@ use std::{fs, io};
 use serde::Serialize;
 
 use super::managed_block::apply_managed_block;
-use super::render::{RenderAgent, render_for_agent};
+use super::render::{RenderAgent, render_for_agent, substitute_placeholders};
 use super::targets::RulesDestination;
 use crate::agent_workspace::fs_util::{ensure_within_account, is_atomic_temp_file, write_atomic};
 
@@ -136,6 +136,59 @@ fn sync_destination(
         ),
         Err(err) => (TargetOutcome::Failed(err.to_string()), Vec::new()),
     }
+}
+
+pub fn preview_managed_block(
+    source: &str,
+    agent: RenderAgent,
+    max_parallel_subagents: u32,
+) -> Result<String, String> {
+    let rendered = render_for_agent(
+        &substitute_placeholders(source, max_parallel_subagents),
+        agent,
+    );
+    apply_managed_block(None, &rendered)
+        .map(|outcome| outcome.content)
+        .map_err(|err| err.to_string())
+}
+
+pub fn rules_source_target(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link {
+        return path.to_path_buf();
+    }
+    if let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    match fs::read_link(path) {
+        Ok(link) if link.is_absolute() => link,
+        Ok(link) => path
+            .parent()
+            .map(|parent| parent.join(&link))
+            .unwrap_or(link),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+pub fn rules_source_changed_on_disk(path: &Path, saved: Option<&str>) -> bool {
+    match fs::read_to_string(path) {
+        Ok(text) => saved != Some(text.as_str()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => saved.is_some(),
+        Err(_) => true,
+    }
+}
+
+pub fn save_rules_source(path: &Path, source: &str) -> io::Result<()> {
+    let target = rules_source_target(path);
+    let path = target.as_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mode = match fs::metadata(path) {
+        Ok(metadata) => file_mode(&metadata),
+        Err(_) => NEW_FILE_MODE,
+    };
+    write_atomic(path, source.as_bytes(), mode)
 }
 
 /// Writes the block into `path`, keeping the previous content as a backup (see

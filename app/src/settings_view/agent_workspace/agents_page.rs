@@ -2,8 +2,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use settings::Setting as _;
 use warpui::elements::{
-    Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle, ParentElement, Text,
+    ConstrainedBox, Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle, ParentElement,
+    Text,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
@@ -19,23 +21,26 @@ use super::AgentWorkspacePageEvent;
 use super::custom_agent_modal::{CustomAgentModal, CustomAgentModalEvent, title};
 use crate::agent_workspace;
 use crate::agent_workspace::agents::{
-    AgentRegistry, CustomAgentDraft, DetectionState, custom_agents,
+    AgentRegistry, CustomAgentDraft, DetectionState, custom_agents, skip_permissions_enabled,
 };
-use crate::agent_workspace::ids::BuiltinAgent;
+use crate::agent_workspace::ids::{AgentId, BuiltinAgent};
 use crate::agent_workspace::settings::{AgentWorkspaceSettings, CustomAgent};
 use crate::appearance::Appearance;
+use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, TextOptions};
 use crate::modal::{Modal, ModalEvent, ModalViewState};
 use crate::settings_view::settings_page::{
     CONTENT_FONT_SIZE, MatchData, PageTitle, PageType, SettingsPageMeta, SettingsPageViewHandle,
     SettingsWidget,
 };
-use crate::settings_view::{SettingsAction, SettingsSection};
+use crate::settings_view::{SettingsAction, SettingsSection, editor_text_colors};
 use crate::view_components::ToastFlavor;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentsPageAction {
     Redetect,
     SetBuiltinVisible(BuiltinAgent, bool),
+    SetSkipPermissions(BuiltinAgent, bool),
+    SaveExtraArgs(BuiltinAgent),
     OpenAddCustom,
     OpenEditCustom(String),
     RequestDeleteCustom(String),
@@ -54,6 +59,8 @@ pub struct AgentsPageView {
     page: PageType<Self>,
     modal: ModalViewState<Modal<CustomAgentModal>>,
     builtin_switches: HashMap<BuiltinAgent, SwitchStateHandle>,
+    skip_switches: HashMap<BuiltinAgent, SwitchStateHandle>,
+    extra_args_editors: HashMap<BuiltinAgent, ViewHandle<EditorView>>,
     custom_mouse_states: RefCell<HashMap<String, CustomRowMouseStates>>,
     pending_delete: Option<String>,
     redetect_button: MouseStateHandle,
@@ -112,19 +119,98 @@ impl AgentsPageView {
             });
         }
 
-        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
-            vec![Box::new(BuiltinAgentsWidget), Box::new(CustomAgentsWidget)];
+        let extra_args_editors = BuiltinAgent::all()
+            .map(|agent| (agent, Self::extra_args_editor(agent, ctx)))
+            .collect();
+
+        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
+            Box::new(BuiltinAgentsWidget),
+            Box::new(LaunchOptionsWidget),
+            Box::new(CustomAgentsWidget),
+        ];
         Self {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Agents"))),
             modal: ModalViewState::new(modal),
             builtin_switches: BuiltinAgent::all()
                 .map(|agent| (agent, SwitchStateHandle::default()))
                 .collect(),
+            skip_switches: BuiltinAgent::all()
+                .map(|agent| (agent, SwitchStateHandle::default()))
+                .collect(),
+            extra_args_editors,
             custom_mouse_states: RefCell::new(HashMap::new()),
             pending_delete: None,
             redetect_button: Default::default(),
             add_button: Default::default(),
         }
+    }
+
+    fn extra_args_editor(
+        agent: BuiltinAgent,
+        ctx: &mut ViewContext<Self>,
+    ) -> ViewHandle<EditorView> {
+        let editor = ctx.add_typed_action_view(|ctx| {
+            let appearance = Appearance::as_ref(ctx);
+            let options = SingleLineEditorOptions {
+                text: TextOptions {
+                    font_size_override: Some(appearance.ui_font_size()),
+                    font_family_override: Some(appearance.ui_font_family()),
+                    text_colors_override: Some(editor_text_colors(appearance)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut editor = EditorView::single_line(options, ctx);
+            editor.set_placeholder_text("Extra arguments, e.g. --model opus", ctx);
+            editor
+        });
+        if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+            let configured = AgentWorkspaceSettings::as_ref(ctx)
+                .extra_args
+                .value()
+                .get(agent.settings_key())
+                .cloned()
+                .unwrap_or_default();
+            editor.update(ctx, |editor, ctx| editor.set_buffer_text(&configured, ctx));
+        }
+        ctx.subscribe_to_view(&editor, move |me, _, event, ctx| {
+            if matches!(event, EditorEvent::Enter | EditorEvent::Blurred) {
+                me.save_extra_args(agent, ctx);
+            }
+        });
+        editor
+    }
+
+    fn save_extra_args(&mut self, agent: BuiltinAgent, ctx: &mut ViewContext<Self>) {
+        let Some(editor) = self.extra_args_editors.get(&agent) else {
+            return;
+        };
+        let text = editor.as_ref(ctx).buffer_text(ctx);
+        let configured = if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+            AgentWorkspaceSettings::as_ref(ctx)
+                .extra_args
+                .value()
+                .get(agent.settings_key())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if text.trim() == configured || !ctx.has_singleton_model::<AgentRegistry>() {
+            return;
+        }
+        let result = AgentRegistry::handle(ctx).update(ctx, |registry, ctx| {
+            registry.set_extra_args(&AgentId::Builtin(agent), &text, ctx)
+        });
+        let (message, flavor) = match result {
+            Ok(()) => (
+                format!("{} extra arguments saved", agent.display_name()),
+                ToastFlavor::Success,
+            ),
+            Err(err) => (err.to_string(), ToastFlavor::Error),
+        };
+        ctx.emit(AgentWorkspacePageEvent::ShowToast { message, flavor });
+        ctx.notify();
     }
 
     pub fn get_modal_content(&self) -> Option<Box<dyn Element>> {
@@ -257,6 +343,13 @@ impl TypedActionView for AgentsPageView {
                     registry.set_builtin_visible(agent, visible, ctx)
                 });
             }
+            AgentsPageAction::SetSkipPermissions(agent, enabled) => {
+                let (agent, enabled) = (AgentId::Builtin(*agent), *enabled);
+                self.update_registry(ctx, move |registry, ctx| {
+                    registry.set_skip_permissions(&agent, enabled, ctx)
+                });
+            }
+            AgentsPageAction::SaveExtraArgs(agent) => self.save_extra_args(*agent, ctx),
             AgentsPageAction::OpenAddCustom => self.open_modal(CustomAgentDraft::default(), ctx),
             AgentsPageAction::OpenEditCustom(id) => {
                 if let Some(agent) = custom_agents(ctx).iter().find(|agent| &agent.id == id) {
@@ -470,6 +563,103 @@ impl SettingsWidget for BuiltinAgentsWidget {
             column.add_child(row(
                 format!("{} ({})", agent.display_name(), agent.executable()),
                 detection_label(state),
+                trailing,
+                appearance,
+            ));
+        }
+        Container::new(column.finish())
+            .with_padding_bottom(16.)
+            .finish()
+    }
+}
+
+pub fn skip_permissions_details(agent: BuiltinAgent) -> String {
+    match agent.skip_permissions_flag() {
+        Some(flag) => format!("Skip permission prompts adds {flag}"),
+        None => format!(
+            "{} has no option to skip permission prompts",
+            agent.executable()
+        ),
+    }
+}
+
+struct LaunchOptionsWidget;
+
+impl SettingsWidget for LaunchOptionsWidget {
+    type View = AgentsPageView;
+
+    fn search_terms(&self) -> &str {
+        "agent workspace launch options skip permissions dangerously bypass approvals yolo force auto extra arguments args flags"
+    }
+
+    fn render(
+        &self,
+        view: &AgentsPageView,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let skip_map = if app.has_singleton_model::<AgentWorkspaceSettings>() {
+            AgentWorkspaceSettings::as_ref(app)
+                .skip_permissions
+                .value()
+                .clone()
+        } else {
+            HashMap::new()
+        };
+        let mut column = Flex::column().with_child(
+            Container::new(
+                Text::new(
+                    "Launch options apply to new tabs, Log in and the new-tab shortcuts. Extra arguments are split like a shell would and saved on Enter.",
+                    appearance.ui_font_family(),
+                    CONTENT_FONT_SIZE,
+                )
+                .with_color(appearance.theme().nonactive_ui_text_color().into())
+                .finish(),
+            )
+            .with_margin_bottom(8.)
+            .finish(),
+        );
+        for agent in BuiltinAgent::all() {
+            let has_flag = agent.skip_permissions_flag().is_some();
+            let enabled = has_flag && skip_permissions_enabled(&skip_map, &AgentId::Builtin(agent));
+            let mut switch = appearance
+                .ui_builder()
+                .switch(view.skip_switches[&agent].clone())
+                .check(enabled);
+            if !has_flag {
+                switch = switch.disable();
+            }
+            let switch = switch
+                .build()
+                .on_click(move |ctx, _, _| {
+                    if has_flag {
+                        ctx.dispatch_typed_action(AgentsPageAction::SetSkipPermissions(
+                            agent, !enabled,
+                        ));
+                    }
+                })
+                .finish();
+            let input = appearance
+                .ui_builder()
+                .text_input(view.extra_args_editors[&agent].clone())
+                .with_style(UiComponentStyles {
+                    background: Some(appearance.theme().surface_2().into()),
+                    ..Default::default()
+                })
+                .build()
+                .finish();
+            let trailing = Flex::row()
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_child(
+                    Container::new(ConstrainedBox::new(input).with_width(240.).finish())
+                        .with_margin_right(12.)
+                        .finish(),
+                )
+                .with_child(switch)
+                .finish();
+            column.add_child(row(
+                agent.display_name().to_owned(),
+                skip_permissions_details(agent),
                 trailing,
                 appearance,
             ));

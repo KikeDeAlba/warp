@@ -527,3 +527,76 @@ fn account_destinations_refuse_symlinks() {
         "# Not an account file\n"
     );
 }
+
+#[test]
+fn preview_renders_the_block_for_each_agent() {
+    let source = "Limit {{max_parallel_subagents}}.\n\n::: agent claude\nClaude only.\n:::\n";
+    let claude = preview_managed_block(source, RenderAgent::Claude, 4).unwrap();
+    assert!(claude.starts_with("<!-- warp:rules:begin -->"), "{claude}");
+    assert!(claude.contains("Limit 4."));
+    assert!(claude.contains("Claude only."));
+    let codex = preview_managed_block(source, RenderAgent::Codex, 4).unwrap();
+    assert!(!codex.contains("Claude only."));
+}
+
+#[test]
+fn preview_reports_markers_in_the_source() {
+    let err =
+        preview_managed_block("<!-- warp:rules:end -->\n", RenderAgent::Claude, 5).unwrap_err();
+    assert!(err.contains("marker"), "{err}");
+}
+
+#[test]
+fn save_rules_source_creates_and_keeps_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rules").join("RULES.md");
+    save_rules_source(&path, "first").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        save_rules_source(&path, "second").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_a_symlinked_rules_source_writes_through_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("dotfiles").join("RULES.md");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "old").unwrap();
+    let link = dir.path().join("RULES.md");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    save_rules_source(&link, "new rules for Acme").unwrap();
+
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&real).unwrap(),
+        "new rules for Acme"
+    );
+}
+
+#[test]
+fn disk_changes_since_load_are_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("RULES.md");
+    assert!(!rules_source_changed_on_disk(&path, None));
+    std::fs::write(&path, "v1").unwrap();
+    assert!(rules_source_changed_on_disk(&path, None));
+    assert!(!rules_source_changed_on_disk(&path, Some("v1")));
+    std::fs::write(&path, "v2").unwrap();
+    assert!(rules_source_changed_on_disk(&path, Some("v1")));
+}

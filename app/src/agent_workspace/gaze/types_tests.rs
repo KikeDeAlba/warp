@@ -147,3 +147,65 @@ fn garbage_is_a_parse_error() {
         parse_envelope(br#"{"ok":true,"command":"brain ls","schemaVersion":1}"#);
     assert!(matches!(missing_data, Err(GazeError::Parse(_))));
 }
+
+#[test]
+fn ls_fixture_returns_rows_and_meta() {
+    let stdout = r#"{"ok":true,"command":"ls","schemaVersion":1,"meta":{"count":1,"total":120,"offset":50},
+ "data":[{"id":"n_1","title":"Use tmp and rename","kind":"decision","pinned":true,"until":null,"createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-02T10:00:00Z"}]}"#;
+    let (notes, meta): (Vec<NoteSummary>, _) = parse_envelope_parts(stdout.as_bytes()).unwrap();
+    assert_eq!(notes[0].title, "Use tmp and rename");
+    assert!(notes[0].pinned);
+    let meta: ListMeta = serde_json::from_value(meta.unwrap()).unwrap();
+    assert_eq!(
+        meta,
+        ListMeta {
+            count: 1,
+            total: 120,
+            offset: 50
+        }
+    );
+}
+
+#[test]
+fn show_fixture_parses_neighbors() {
+    let data = r#"{"id":"n_1","project":"acme","kind":"fact","title":"Deploy window","body":"Fridays are frozen","source":"user","sourceRef":null,"pinned":false,"until":null,"createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z","hits":3,
+ "neighbors":[{"id":"n_2","title":"Release train","kind":"decision","edgeKind":"similar"}]}"#;
+    let note: Note = parse_envelope(ok_envelope("show", data).as_bytes()).unwrap();
+    assert_eq!(note.project, "acme");
+    assert_eq!(note.body, "Fridays are frozen");
+    assert_eq!(note.neighbors[0].edge_kind, "similar");
+}
+
+#[test]
+fn status_fixture_parses_daemon_and_peers() {
+    let data = r#"{"version":"0.10.0","dbPath":"/Users/demo/.gaze/gaze.db","schemaVersion":7,
+ "daemon":{"running":true,"pid":4242,"socket":"/Users/demo/.gaze/gaze.sock"},
+ "p2p":{"enabled":true,"port":7420,"projects":["acme"],"peers":[{"name":"globex-laptop","lastSync":"2026-12-22T10:00:00Z","ok":true}]}}"#;
+    let status: GazeStatus = parse_envelope(ok_envelope("status", data).as_bytes()).unwrap();
+    assert_eq!(status.schema_version, Some(7));
+    assert_eq!(status.daemon.pid, Some(4242));
+    assert_eq!(status.p2p.peers[0].name, "globex-laptop");
+
+    let empty = r#"{"version":"0.10.0","dbPath":"/tmp/x.db","schemaVersion":null,"daemon":{"running":false,"pid":null,"socket":"/tmp/x.sock"},"p2p":{"enabled":false,"port":7420,"projects":[],"peers":[]}}"#;
+    let status: GazeStatus = parse_envelope(ok_envelope("status", empty).as_bytes()).unwrap();
+    assert_eq!(status.schema_version, None);
+    assert!(!status.daemon.running);
+}
+
+#[test]
+fn error_codes_compare_without_case() {
+    assert!(is_error_code("NOT_FOUND", error_codes::NOT_FOUND));
+    assert!(is_usage_error("USAGE_ERROR"));
+    assert!(is_usage_error("usage"));
+    assert!(!is_usage_error("not_found"));
+}
+
+#[test]
+fn brain_shared_flag_defaults_to_false_and_parses_when_present() {
+    let legacy: Brain = serde_json::from_str(BRAIN).unwrap();
+    assert!(!legacy.shared);
+
+    let shared: Brain =
+        serde_json::from_str(r#"{"name":"initech","notes":3,"rules":1,"shared":true}"#).unwrap();
+    assert!(shared.shared);
+}

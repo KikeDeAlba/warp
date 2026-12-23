@@ -29,6 +29,14 @@ pub fn rename_args(from: &BrainName, to: &BrainName) -> Vec<String> {
     ]
 }
 
+pub fn rename_args_sharing(from: &BrainName, to: &BrainName, share: bool) -> Vec<String> {
+    let mut args = rename_args(from, to);
+    if share {
+        args.push("--share".to_owned());
+    }
+    args
+}
+
 pub fn rm_args(name: &BrainName, force: bool) -> Vec<String> {
     let mut args = vec!["brain".to_owned(), "rm".to_owned(), name.to_string()];
     if force {
@@ -44,6 +52,14 @@ pub fn merge_args(from: &BrainName, into: &BrainName) -> Vec<String> {
         from.to_string(),
         into.to_string(),
     ]
+}
+
+pub fn merge_args_sharing(from: &BrainName, into: &BrainName, share: bool) -> Vec<String> {
+    let mut args = merge_args(from, into);
+    if share {
+        args.push("--share".to_owned());
+    }
+    args
 }
 
 pub fn brain_ls(
@@ -66,9 +82,10 @@ pub fn brain_rename(
     client: &GazeClient,
     from: &BrainName,
     to: &BrainName,
+    share: bool,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, Result<BrainRename, GazeError>> {
-    client.run(rename_args(from, to), ctx)
+    client.run(rename_args_sharing(from, to, share), ctx)
 }
 
 pub fn brain_rm(
@@ -84,9 +101,40 @@ pub fn brain_merge(
     client: &GazeClient,
     from: &BrainName,
     into: &BrainName,
+    share: bool,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, Result<BrainMerge, GazeError>> {
-    client.run(merge_args(from, into), ctx)
+    client.run(merge_args_sharing(from, into, share), ctx)
+}
+
+pub type MergeOutcome = (BrainName, Result<BrainMerge, GazeError>);
+
+pub async fn run_merges_in_order(
+    merges: Vec<(BrainName, BoxFuture<'static, Result<BrainMerge, GazeError>>)>,
+) -> Vec<MergeOutcome> {
+    let mut outcomes = Vec::with_capacity(merges.len());
+    for (from, merge) in merges {
+        outcomes.push((from, merge.await));
+    }
+    outcomes
+}
+
+pub fn brain_merge_many(
+    client: &GazeClient,
+    sources: &[BrainName],
+    into: &BrainName,
+    share: bool,
+    ctx: &mut AppContext,
+) -> BoxFuture<'static, Vec<MergeOutcome>> {
+    let merges = sources
+        .iter()
+        .filter(|from| *from != into)
+        .map(|from| {
+            let merge = client.run(merge_args_sharing(from, into, share), ctx);
+            (from.clone(), merge)
+        })
+        .collect();
+    Box::pin(run_merges_in_order(merges))
 }
 
 #[cfg(test)]

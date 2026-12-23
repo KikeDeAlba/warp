@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use command::r#async::Command;
 use futures::future::{self, Either};
-use futures::{AsyncRead, AsyncReadExt as _};
+use futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use serde::de::DeserializeOwned;
 use warpui::r#async::Timer;
 
 use super::GazeError;
-use super::types::parse_envelope;
+use super::types::parse_envelope_parts;
 use crate::util::path::{resolve_executable, resolve_executable_in_path};
 
 pub const GAZE_EXECUTABLE: &str = "gaze";
@@ -27,6 +27,7 @@ pub struct RunRequest {
     /// `PATH` for the child, normally the user's interactive shell PATH.
     pub path_env: Option<String>,
     pub timeout: Duration,
+    pub stdin: Option<String>,
 }
 
 /// Resolves the gaze executable: the configured path when set, otherwise `gaze` in `path_env`
@@ -45,6 +46,12 @@ pub fn resolve_program(configured: &str, path_env: Option<&str>) -> Option<PathB
 
 /// Runs gaze and parses its JSON envelope. The child is killed when the timeout fires.
 pub async fn run_json<T: DeserializeOwned>(request: RunRequest) -> Result<T, GazeError> {
+    run_json_parts(request).await.map(|(data, _)| data)
+}
+
+pub async fn run_json_parts<T: DeserializeOwned>(
+    request: RunRequest,
+) -> Result<(T, Option<serde_json::Value>), GazeError> {
     let timeout = request.timeout;
     let run = run_to_completion(request);
     let timer = Timer::after(timeout);
@@ -54,7 +61,7 @@ pub async fn run_json<T: DeserializeOwned>(request: RunRequest) -> Result<T, Gaz
         Either::Left((output, _)) => output?,
         Either::Right(_) => return Err(GazeError::Timeout),
     };
-    match parse_envelope(&output.stdout) {
+    match parse_envelope_parts(&output.stdout) {
         Ok(data) => Ok(data),
         Err(GazeError::Parse(_)) if output.exit_code != Some(0) => Err(GazeError::Exit {
             code: output.exit_code.unwrap_or(-1),
@@ -75,7 +82,11 @@ async fn run_to_completion(request: RunRequest) -> Result<RunOutput, GazeError> 
     command
         .args(&request.args)
         .arg("--json")
-        .stdin(Stdio::null())
+        .stdin(if request.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -85,10 +96,12 @@ async fn run_to_completion(request: RunRequest) -> Result<RunOutput, GazeError> 
     let mut child = command
         .spawn()
         .map_err(|err| spawn_error(&request.program, err))?;
+    let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    let (stdout, stderr, status) = futures::join!(
+    let (stdin_result, stdout, stderr, status) = futures::join!(
+        write_all_and_close(stdin, request.stdin.as_deref().unwrap_or_default()),
         read_capped(stdout, MAX_STDOUT_BYTES + 1),
         read_capped(stderr, usize::MAX),
         child.status()
@@ -98,6 +111,9 @@ async fn run_to_completion(request: RunRequest) -> Result<RunOutput, GazeError> 
         return Err(GazeError::Parse(
             "gaze output exceeds the size limit".to_owned(),
         ));
+    }
+    if let Err(err) = stdin_result {
+        log::debug!("Failed to write gaze stdin: {err}");
     }
     let stderr = stderr.unwrap_or_default();
     let status = status.map_err(|err| GazeError::Spawn(err.to_string()))?;
@@ -119,6 +135,17 @@ fn spawn_error(program: &Path, err: io::Error) -> GazeError {
         log::debug!("Failed to spawn gaze at {}: {err}", program.display());
         GazeError::Spawn(err.to_string())
     }
+}
+
+async fn write_all_and_close<W: AsyncWrite + Unpin>(
+    writer: Option<W>,
+    input: &str,
+) -> io::Result<()> {
+    if let Some(mut writer) = writer {
+        writer.write_all(input.as_bytes()).await?;
+        writer.close().await?;
+    }
+    Ok(())
 }
 
 async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, limit: usize) -> io::Result<Vec<u8>> {

@@ -119,3 +119,28 @@ fn agent_id_serializes_as_key_or_custom_prefix() {
     assert!("custom:".parse::<AgentId>().is_err());
     assert!("nope".parse::<AgentId>().is_err());
 }
+
+#[test]
+fn skip_permissions_flags_match_each_cli() {
+    assert_eq!(
+        BuiltinAgent::Claude.skip_permissions_flag(),
+        Some("--allow-dangerously-skip-permissions")
+    );
+    assert_eq!(
+        BuiltinAgent::Codex.skip_permissions_flag(),
+        Some("--dangerously-bypass-approvals-and-sandbox")
+    );
+    assert_eq!(
+        BuiltinAgent::OpenCode.skip_permissions_flag(),
+        Some("--auto")
+    );
+    assert_eq!(
+        BuiltinAgent::Cursor.skip_permissions_flag(),
+        Some("--force")
+    );
+    assert_eq!(
+        BuiltinAgent::Antigravity.skip_permissions_flag(),
+        Some("--dangerously-skip-permissions")
+    );
+    assert_eq!(BuiltinAgent::Gemini.skip_permissions_flag(), None);
+}

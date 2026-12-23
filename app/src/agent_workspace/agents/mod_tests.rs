@@ -198,6 +198,13 @@ fn registry_launchers_follow_settings_and_detection() {
         });
 
         assert!(!gemini_visible);
+        let hidden_launcher = registry.read(&app, |registry, ctx| {
+            registry.launcher_for(&AgentId::Builtin(BuiltinAgent::Gemini), ctx)
+        });
+        assert_eq!(
+            hidden_launcher.map(|launcher| launcher.command),
+            Some("gemini".to_owned())
+        );
         assert_eq!(
             ids(&launchers),
             vec![
@@ -216,5 +223,93 @@ fn registry_launchers_follow_settings_and_detection() {
         });
         let custom_agents = registry.read(&app, |_, ctx| custom_agents(ctx));
         assert!(custom_agents.is_empty());
+    });
+}
+
+#[test]
+fn detected_mask_has_only_found_agents() {
+    let detection = HashMap::from([
+        (
+            BuiltinAgent::Claude,
+            DetectionState::Found(PathBuf::from("/Users/demo/bin/claude")),
+        ),
+        (BuiltinAgent::Codex, DetectionState::NotFound),
+        (BuiltinAgent::Gemini, DetectionState::Pending),
+    ]);
+
+    let mask = detected_mask(&detection);
+
+    assert_eq!(mask, 1 << (BuiltinAgent::Claude as u32));
+    assert_eq!(detected_mask(&HashMap::new()), 0);
+}
+
+#[test]
+fn skip_permissions_default_to_true_per_agent() {
+    let map = HashMap::from([("codex".to_owned(), false), ("claude".to_owned(), true)]);
+
+    assert!(skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Claude)
+    ));
+    assert!(!skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Codex)
+    ));
+    assert!(skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Gemini)
+    ));
+}
+
+#[test]
+fn extra_args_are_trimmed_validated_and_cleared_when_empty() {
+    assert_eq!(
+        normalize_extra_args("  --model opus  "),
+        Ok(Some("--model opus".to_owned()))
+    );
+    assert_eq!(normalize_extra_args("   "), Ok(None));
+    assert!(normalize_extra_args("--name 'Acme").is_err());
+}
+
+#[test]
+fn launch_options_are_stored_per_agent_in_settings() {
+    App::test((), |mut app| async move {
+        let registry = setup(&mut app);
+        let claude = AgentId::Builtin(BuiltinAgent::Claude);
+        let custom = AgentId::Custom("globex-bot".to_owned());
+
+        let saved = registry.update(&mut app, |registry, ctx| {
+            registry.set_skip_permissions(&claude, false, ctx);
+            registry.set_extra_args(&custom, " --tui ", ctx)
+        });
+        let rejected = registry.update(&mut app, |registry, ctx| {
+            registry.set_extra_args(&claude, "--name 'Acme", ctx)
+        });
+
+        assert_eq!(saved, Ok(()));
+        assert!(rejected.is_err());
+        let (skip, extra) = registry.read(&app, |_, ctx| {
+            let settings = AgentWorkspaceSettings::as_ref(ctx);
+            (
+                settings.skip_permissions.value().clone(),
+                settings.extra_args.value().clone(),
+            )
+        });
+        assert_eq!(skip, HashMap::from([("claude".to_owned(), false)]));
+        assert_eq!(
+            extra,
+            HashMap::from([("custom:globex-bot".to_owned(), "--tui".to_owned())])
+        );
+
+        registry.update(&mut app, |registry, ctx| {
+            registry.set_extra_args(&custom, "", ctx).unwrap();
+        });
+        let extra = registry.read(&app, |_, ctx| {
+            AgentWorkspaceSettings::as_ref(ctx)
+                .extra_args
+                .value()
+                .clone()
+        });
+        assert!(extra.is_empty());
     });
 }

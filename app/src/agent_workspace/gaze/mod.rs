@@ -10,9 +10,12 @@ use warpui::{AppContext, Entity, SingletonEntity};
 use super::settings::AgentWorkspaceSettings;
 
 pub mod brain;
+pub mod notes;
 pub mod pending;
+pub mod rules;
 pub mod runner;
 pub mod setup;
+pub mod status;
 pub mod types;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,6 +78,17 @@ impl GazeClient {
         args: Vec<String>,
         ctx: &mut AppContext,
     ) -> BoxFuture<'static, Result<T, GazeError>> {
+        self.run_parts(args, None, ctx)
+            .map(|result| result.map(|(data, _)| data))
+            .boxed()
+    }
+
+    pub fn run_parts<T: DeserializeOwned + Send + 'static>(
+        &self,
+        args: Vec<String>,
+        stdin: Option<String>,
+        ctx: &mut AppContext,
+    ) -> BoxFuture<'static, Result<(T, Option<serde_json::Value>), GazeError>> {
         let configured = if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
             AgentWorkspaceSettings::as_ref(ctx)
                 .gaze_path
@@ -98,14 +112,15 @@ impl GazeClient {
             let Some(program) =
                 cached.or_else(|| runner::resolve_program(&configured, path_env.as_deref()))
             else {
-                client.record::<T>(&Err(GazeError::Missing), None);
+                client.record::<()>(&Err(GazeError::Missing), None);
                 return Err(GazeError::Missing);
             };
-            let result = runner::run_json::<T>(runner::RunRequest {
+            let result = runner::run_json_parts::<T>(runner::RunRequest {
                 program: program.clone(),
                 args,
                 path_env,
                 timeout: runner::DEFAULT_TIMEOUT,
+                stdin,
             })
             .await;
             client.record(&result, Some(program));
