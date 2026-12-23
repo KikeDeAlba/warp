@@ -527,3 +527,40 @@ fn account_destinations_refuse_symlinks() {
         "# Not an account file\n"
     );
 }
+
+#[test]
+fn preview_renders_the_block_for_each_agent() {
+    let source = "Limit {{max_parallel_subagents}}.\n\n::: agent claude\nClaude only.\n:::\n";
+    let claude = preview_managed_block(source, RenderAgent::Claude, 4).unwrap();
+    assert!(claude.starts_with("<!-- warp:rules:begin -->"), "{claude}");
+    assert!(claude.contains("Limit 4."));
+    assert!(claude.contains("Claude only."));
+    let codex = preview_managed_block(source, RenderAgent::Codex, 4).unwrap();
+    assert!(!codex.contains("Claude only."));
+}
+
+#[test]
+fn preview_reports_markers_in_the_source() {
+    let err = preview_managed_block("<!-- warp:rules:end -->\n", RenderAgent::Claude, 5)
+        .unwrap_err();
+    assert!(err.contains("marker"), "{err}");
+}
+
+#[test]
+fn save_rules_source_creates_and_keeps_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rules").join("RULES.md");
+    save_rules_source(&path, "first").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        save_rules_source(&path, "second").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+}

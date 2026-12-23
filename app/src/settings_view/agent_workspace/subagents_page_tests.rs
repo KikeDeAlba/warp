@@ -33,3 +33,29 @@ fn result_summary_lists_each_destination() {
 fn result_summary_without_results() {
     assert_eq!(result_summary(std::iter::empty()), "Not synced yet");
 }
+
+fn source(name: &str, description: &str) -> SubagentSource {
+    SubagentSource {
+        name: name.to_owned(),
+        path: PathBuf::from(format!("/tmp/agents/{name}.md")),
+        markdown: format!("---\nname: {name}\ndescription: {description}\n---\nbody\n"),
+        errors: Vec::new(),
+    }
+}
+
+#[test]
+fn query_matches_name_or_description_ignoring_case() {
+    let reviewer = source("reviewer", "Reviews Globex diffs");
+    assert!(matches_query(&reviewer, ""));
+    assert!(matches_query(&reviewer, "  "));
+    assert!(matches_query(&reviewer, "REVIEW"));
+    assert!(matches_query(&reviewer, "globex"));
+    assert!(!matches_query(&reviewer, "initech"));
+    assert_eq!(source_description(&reviewer), "Reviews Globex diffs");
+}
+
+#[test]
+fn list_counter_shows_filtered_counts() {
+    assert_eq!(list_counter(3, 3), "3 subagents");
+    assert_eq!(list_counter(1, 3), "1 of 3 subagents");
+}

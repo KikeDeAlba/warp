@@ -189,3 +189,15 @@ fn frontmatter_strips_quotes() {
         Some("demo")
     );
 }
+
+#[test]
+fn substitutes_the_parallel_subagents_placeholder() {
+    assert_eq!(
+        substitute_placeholders(
+            "At most {{max_parallel_subagents}} agents; {{max_parallel_subagents}} max.",
+            3
+        ),
+        "At most 3 agents; 3 max."
+    );
+    assert_eq!(substitute_placeholders("no placeholder", 3), "no placeholder");
+}

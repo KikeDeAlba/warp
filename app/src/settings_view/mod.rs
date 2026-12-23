@@ -2504,6 +2504,9 @@ impl SettingsView {
             SettingsPageViewHandle::WorkspaceAgents(view) => {
                 view.read(app, |view, _| view.get_modal_content())
             }
+            SettingsPageViewHandle::WorkspaceSubagents(view) => {
+                view.read(app, |view, _| view.get_modal_content())
+            }
             _ => None,
         }
     }
