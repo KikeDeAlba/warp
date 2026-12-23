@@ -440,6 +440,46 @@ fn only_the_newest_timestamped_backups_are_kept() {
     assert_eq!(fs::read_to_string(backup_path(&path)).unwrap(), "pinned\n");
 }
 
+#[test]
+fn files_that_do_not_match_the_backup_stamp_are_never_pruned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("CLAUDE.md");
+    fs::write(backup_path(&path), "pinned\n").unwrap();
+    let mut foreign = Vec::new();
+    for suffix in [
+        "1",
+        "old",
+        "20261222T101010.123-",
+        "20261222T101010.123-x",
+        "20261222T101010",
+        "20261222T101010.1234",
+    ] {
+        let file = dir.path().join(format!("CLAUDE.md.backup-{suffix}"));
+        fs::write(&file, "the user's file\n").unwrap();
+        foreign.push(file);
+    }
+    for round in 0..(MAX_TIMESTAMPED_BACKUPS + 3) {
+        write_backup(&path, format!("# Version {round}\n").as_bytes(), 0o644).unwrap();
+    }
+    let stamped = timestamped_backups(&path).unwrap();
+    assert_eq!(stamped.len(), MAX_TIMESTAMPED_BACKUPS);
+    assert!(stamped.iter().all(|backup| !foreign.contains(backup)));
+    for file in &foreign {
+        assert_eq!(fs::read_to_string(file).unwrap(), "the user's file\n");
+    }
+}
+
+#[test]
+fn backup_stamps_match_the_generated_format() {
+    assert!(is_backup_stamp("20261222T101010.123"));
+    assert!(is_backup_stamp("20261222T101010.123-2"));
+    let generated = chrono::Local::now().format(BACKUP_STAMP_FORMAT).to_string();
+    assert!(is_backup_stamp(&generated));
+    for invalid in ["", "1", "20261222T101010.123-", "20261222-101010.123"] {
+        assert!(!is_backup_stamp(invalid), "{invalid}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn account_destinations_refuse_symlinks() {

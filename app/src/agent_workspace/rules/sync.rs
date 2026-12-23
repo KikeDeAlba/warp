@@ -164,6 +164,9 @@ pub fn write_managed_block(path: &Path, rendered: &str) -> io::Result<(bool, Vec
     Ok((true, warnings))
 }
 
+/// The `chrono` format of the `<timestamp>` in `<file>.backup-<timestamp>`.
+const BACKUP_STAMP_FORMAT: &str = "%Y%m%dT%H%M%S%.3f";
+
 /// How many `<file>.backup-<timestamp>` copies are kept.
 pub const MAX_TIMESTAMPED_BACKUPS: usize = 5;
 
@@ -180,7 +183,7 @@ pub fn write_backup(path: &Path, previous: &[u8], mode: u32) -> io::Result<()> {
         }
         Err(err) => return Err(err),
     }
-    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+    let stamp = chrono::Local::now().format(BACKUP_STAMP_FORMAT).to_string();
     let mut stamped = timestamped_backup_path(path, &stamp);
     let mut counter = 1;
     while fs::symlink_metadata(&stamped).is_ok() {
@@ -215,12 +218,32 @@ pub fn timestamped_backups(path: &Path) -> io::Result<Vec<PathBuf>> {
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with(&prefix) && !is_atomic_temp_file(&name)
+            name.strip_prefix(&prefix).is_some_and(is_backup_stamp) && !is_atomic_temp_file(&name)
         })
         .map(|entry| entry.path())
         .collect();
     backups.sort();
     Ok(backups)
+}
+
+/// Whether `suffix` is a stamp [`write_backup`] generates: [`BACKUP_STAMP_FORMAT`]
+/// (`YYYYMMDDTHHMMSS.mmm`), optionally followed by `-<counter>`.
+fn is_backup_stamp(suffix: &str) -> bool {
+    let (stamp, counter) = match suffix.split_once('-') {
+        Some((stamp, counter)) => (stamp, Some(counter)),
+        None => (suffix, None),
+    };
+    let bytes = stamp.as_bytes();
+    let stamp_ok = bytes.len() == 19
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            8 => *byte == b'T',
+            15 => *byte == b'.',
+            _ => byte.is_ascii_digit(),
+        });
+    let counter_ok = counter.is_none_or(|counter| {
+        !counter.is_empty() && counter.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    stamp_ok && counter_ok
 }
 
 fn prune_timestamped_backups(path: &Path) -> io::Result<()> {
