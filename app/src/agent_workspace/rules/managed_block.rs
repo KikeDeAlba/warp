@@ -83,10 +83,14 @@ pub fn apply_managed_block(
     }
     let original = existing.unwrap_or("");
     for markers in all_markers() {
-        if block_range(original, markers).is_some_and(|range| range.missing_end) {
-            return Err(ManagedBlockError::MissingEnd {
-                marker: markers.begin,
-            });
+        let mut from = 0;
+        while let Some(range) = block_range(original, markers, from) {
+            if range.missing_end {
+                return Err(ManagedBlockError::MissingEnd {
+                    marker: markers.begin,
+                });
+            }
+            from = range.stop;
         }
     }
 
@@ -101,13 +105,13 @@ pub fn apply_managed_block(
         "{}{eol}{body}{eol}{}",
         WARP_RULES_MARKERS.begin, WARP_RULES_MARKERS.end
     );
-    let has_warp_block = block_range(original, WARP_RULES_MARKERS).is_some();
+    let has_warp_block = block_range(original, WARP_RULES_MARKERS, 0).is_some();
 
     let mut warnings = Vec::new();
     let mut text = original.to_owned();
     let mut inserted = false;
     for markers in LEGACY_MARKERS {
-        while let Some(range) = block_range(&text, *markers) {
+        while let Some(range) = block_range(&text, *markers, 0) {
             warnings.push(ManagedBlockWarning::LegacyBlockRemoved {
                 marker: markers.begin,
             });
@@ -133,7 +137,7 @@ pub fn apply_managed_block(
 
 /// Returns the text between Warp's markers, trimmed, when the block is complete.
 pub fn managed_block_content(text: &str) -> Option<&str> {
-    let range = block_range(text, WARP_RULES_MARKERS)?;
+    let range = block_range(text, WARP_RULES_MARKERS, 0)?;
     if range.missing_end {
         return None;
     }
@@ -150,10 +154,18 @@ struct BlockRange {
     missing_end: bool,
 }
 
-/// Lines of `text` as `(start, end_without_terminator, end_with_terminator)`.
+const BOM: char = '\u{feff}';
+
+/// Lines of `text` as `(start, end_without_terminator, end_with_terminator)`. A leading BOM is
+/// not part of the first line, so it is never matched against or replaced.
 fn lines(text: &str) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
-    let mut offset = 0;
-    text.split_inclusive('\n').map(move |line| {
+    let bom = if text.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
+    let mut offset = bom;
+    text[bom..].split_inclusive('\n').map(move |line| {
         let start = offset;
         offset += line.len();
         let content = line.trim_end_matches('\n').trim_end_matches('\r');
@@ -161,8 +173,9 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
     })
 }
 
-fn block_range(text: &str, markers: BlockMarkers) -> Option<BlockRange> {
-    let mut lines = lines(text);
+/// The first block of `markers` whose begin line starts at or after `from`.
+fn block_range(text: &str, markers: BlockMarkers, from: usize) -> Option<BlockRange> {
+    let mut lines = lines(text).skip_while(|(start, _, _)| *start < from);
     let (start, _, content_start) = lines
         .by_ref()
         .find(|(start, end, _)| text[*start..*end].trim() == markers.begin)?;
@@ -186,13 +199,22 @@ fn block_range(text: &str, markers: BlockMarkers) -> Option<BlockRange> {
     )
 }
 
+/// Replaces the first Warp block with `block` and removes any later ones, or appends `block`.
 fn upsert(text: &str, block: &str, eol: &str) -> String {
-    match block_range(text, WARP_RULES_MARKERS) {
-        Some(range) => format!("{}{block}{}", &text[..range.start], &text[range.stop..]),
+    match block_range(text, WARP_RULES_MARKERS, 0) {
+        Some(range) => {
+            let mut text = format!("{}{block}{}", &text[..range.start], &text[range.stop..]);
+            while let Some(first) = block_range(&text, WARP_RULES_MARKERS, 0)
+                && let Some(extra) = block_range(&text, WARP_RULES_MARKERS, first.stop)
+            {
+                text = remove_range(&text, extra.start, extra.stop, eol);
+            }
+            text
+        }
         None => {
             let base = text.trim_end();
-            if base.is_empty() {
-                format!("{block}{eol}")
+            if base.trim_start_matches(BOM).is_empty() {
+                format!("{base}{block}{eol}")
             } else {
                 format!("{base}{eol}{eol}{block}{eol}")
             }

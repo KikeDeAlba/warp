@@ -169,3 +169,47 @@ fn lf_files_keep_lf_even_for_crlf_rendered_content() {
     let outcome = apply_managed_block(Some("# Mine\n"), "Rule A\r\nRule B").unwrap();
     assert!(!outcome.content.contains('\r'));
 }
+
+#[test]
+fn bom_before_the_first_marker_is_kept_and_the_block_replaced() {
+    let original = format!("\u{feff}{}\nTail\n", block("old"));
+    let outcome = apply_managed_block(Some(&original), "new").unwrap();
+    assert_eq!(outcome.content, format!("\u{feff}{}\nTail\n", block("new")));
+    assert_eq!(outcome.content.matches(BEGIN).count(), 1);
+    assert_eq!(managed_block_content(&outcome.content), Some("new"));
+    let again = apply_managed_block(Some(&outcome.content), "new").unwrap();
+    assert!(!again.changed);
+    assert_eq!(again.content, outcome.content);
+}
+
+#[test]
+fn bom_only_file_gets_the_block_after_the_bom() {
+    let outcome = apply_managed_block(Some("\u{feff}"), "Rule A").unwrap();
+    assert_eq!(outcome.content, format!("\u{feff}{}\n", block("Rule A")));
+}
+
+#[test]
+fn later_warp_blocks_are_removed_and_the_first_updated() {
+    let original = format!(
+        "Intro\n\n{}\n\nMiddle\n\n{}\n\nTail\n\n{}\n",
+        block("one"),
+        block("two"),
+        block("three")
+    );
+    let outcome = apply_managed_block(Some(&original), "new").unwrap();
+    assert_eq!(
+        outcome.content,
+        format!("Intro\n\n{}\n\nMiddle\n\nTail\n", block("new"))
+    );
+    let again = apply_managed_block(Some(&outcome.content), "new").unwrap();
+    assert!(!again.changed);
+}
+
+#[test]
+fn unterminated_later_warp_block_is_rejected() {
+    let original = format!("{}\n\n{BEGIN}\nleft open\n", block("one"));
+    assert_eq!(
+        apply_managed_block(Some(&original), "new").unwrap_err(),
+        ManagedBlockError::MissingEnd { marker: BEGIN }
+    );
+}
