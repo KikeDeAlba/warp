@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use settings::Setting as _;
+use warpui::fonts::Properties;
 use warpui::{AppContext, SingletonEntity as _, ViewContext};
 
-use super::accounts::AccountStore;
+use super::accounts::{Account, AccountStore};
 use super::agents::{AgentRegistry, Launcher};
 use super::brains::BrainsModel;
-use super::ids::{AccountName, AgentId, BrainName};
+use super::ids::{AccountName, AgentId, BrainName, BuiltinAgent};
 use super::session::default_binding;
-use super::settings::{AgentWorkspaceSettings, CustomAgent, parse_default_account};
+use super::settings::{AgentWorkspaceSettings, CustomAgent};
 use super::workspace_actions::AgentWorkspaceAction;
 use crate::menu::{MenuItem, MenuItemFields};
 use crate::pane_group::PanesLayout;
@@ -18,9 +19,11 @@ use crate::ui_components::icons::Icon;
 use crate::workspace::{Workspace, WorkspaceAction};
 
 pub mod brains_modal;
+pub mod keybindings;
 pub mod launch;
 
-const GLOBAL_ACCOUNT_LABEL: &str = "global";
+pub const NO_ACCOUNT_LABEL: &str = "no account";
+pub const DEFAULT_ACCOUNT_LABEL: &str = "default";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
@@ -40,54 +43,92 @@ impl LaunchSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountChoice {
+    pub account: AccountName,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChooserEntry {
     pub label: String,
     pub icon: Icon,
     pub spec: LaunchSpec,
+    pub accounts: Vec<AccountChoice>,
+    pub no_account: bool,
+}
+
+impl ChooserEntry {
+    pub fn has_submenu(&self) -> bool {
+        self.accounts.len() > 1
+    }
+}
+
+pub fn account_fits(agent: &AgentId, account: &Account) -> bool {
+    match agent {
+        AgentId::Builtin(BuiltinAgent::Claude) => account.has_claude,
+        AgentId::Builtin(BuiltinAgent::Codex) => account.has_codex,
+        AgentId::Builtin(_) => false,
+        AgentId::Custom(_) => true,
+    }
+}
+
+pub fn account_choices(
+    launcher: &Launcher,
+    accounts: &[Account],
+    default_account: Option<&AccountName>,
+) -> Vec<AccountChoice> {
+    if !launcher.supports_accounts {
+        return Vec::new();
+    }
+    let (mut ordered, others): (Vec<&Account>, Vec<&Account>) = accounts
+        .iter()
+        .filter(|account| account_fits(&launcher.id, account))
+        .partition(|account| Some(&account.name) == default_account);
+    ordered.extend(others);
+    ordered
+        .into_iter()
+        .map(|account| AccountChoice {
+            account: account.name.clone(),
+            is_default: Some(&account.name) == default_account,
+        })
+        .collect()
+}
+
+pub fn click_account(choices: &[AccountChoice]) -> Option<AccountName> {
+    match choices {
+        [only] => Some(only.account.clone()),
+        _ => choices
+            .iter()
+            .find(|choice| choice.is_default)
+            .map(|choice| choice.account.clone()),
+    }
+}
+
+pub fn chooser_entry(
+    launcher: &Launcher,
+    accounts: &[Account],
+    default_account: Option<&AccountName>,
+) -> ChooserEntry {
+    let choices = account_choices(launcher, accounts, default_account);
+    let account = click_account(&choices);
+    ChooserEntry {
+        label: launcher.display_name.clone(),
+        icon: launcher_icon(&launcher.id),
+        no_account: launcher.supports_accounts && account.is_none(),
+        spec: LaunchSpec::new(launcher.id.clone(), account),
+        accounts: choices,
+    }
 }
 
 pub fn chooser_entries(
     launchers: &[Launcher],
-    accounts: &[AccountName],
+    accounts: &[Account],
     default_account: Option<&AccountName>,
 ) -> Vec<ChooserEntry> {
-    let ordered_accounts = accounts_default_first(accounts, default_account);
-    let mut entries = Vec::new();
-    for launcher in launchers {
-        let icon = launcher_icon(&launcher.id);
-        if !launcher.supports_accounts || ordered_accounts.is_empty() {
-            entries.push(ChooserEntry {
-                label: launcher.display_name.clone(),
-                icon,
-                spec: LaunchSpec::new(launcher.id.clone(), None),
-            });
-            continue;
-        }
-        for account in &ordered_accounts {
-            entries.push(ChooserEntry {
-                label: format!("{} — {}", launcher.display_name, account),
-                icon,
-                spec: LaunchSpec::new(launcher.id.clone(), Some((*account).clone())),
-            });
-        }
-        entries.push(ChooserEntry {
-            label: format!("{} — {GLOBAL_ACCOUNT_LABEL}", launcher.display_name),
-            icon,
-            spec: LaunchSpec::new(launcher.id.clone(), None),
-        });
-    }
-    entries
-}
-
-fn accounts_default_first<'a>(
-    accounts: &'a [AccountName],
-    default_account: Option<&AccountName>,
-) -> Vec<&'a AccountName> {
-    let (mut ordered, others): (Vec<_>, Vec<_>) = accounts
+    launchers
         .iter()
-        .partition(|account| Some(*account) == default_account);
-    ordered.extend(others);
-    ordered
+        .map(|launcher| chooser_entry(launcher, accounts, default_account))
+        .collect()
 }
 
 fn launcher_icon(agent: &AgentId) -> Icon {
@@ -111,25 +152,36 @@ pub fn custom_agent_env(
     }
 }
 
+fn is_ready(ctx: &AppContext) -> bool {
+    ctx.has_singleton_model::<AgentRegistry>()
+        && ctx.has_singleton_model::<AccountStore>()
+        && ctx.has_singleton_model::<AgentWorkspaceSettings>()
+}
+
+fn entry_for(launcher: &Launcher, ctx: &AppContext) -> ChooserEntry {
+    let store = AccountStore::as_ref(ctx);
+    let default_account = store.default_account(ctx);
+    chooser_entry(launcher, store.accounts(), default_account.as_ref())
+}
+
 pub fn menu_items(ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
-    if !ctx.has_singleton_model::<AgentRegistry>()
-        || !ctx.has_singleton_model::<AccountStore>()
-        || !ctx.has_singleton_model::<AgentWorkspaceSettings>()
-    {
+    if !is_ready(ctx) {
         return Vec::new();
     }
-    let launchers = AgentRegistry::as_ref(ctx).launchers(ctx);
-    let accounts: Vec<AccountName> = AccountStore::as_ref(ctx)
-        .accounts()
+    AgentRegistry::as_ref(ctx)
+        .launchers(ctx)
         .iter()
-        .map(|account| account.name.clone())
-        .collect();
-    let default_account =
-        parse_default_account(AgentWorkspaceSettings::as_ref(ctx).default_account.value());
-    chooser_entries(&launchers, &accounts, default_account.as_ref())
-        .into_iter()
+        .map(|launcher| entry_for(launcher, ctx))
         .map(|entry| {
-            MenuItemFields::new(entry.label)
+            let fields = if entry.has_submenu() {
+                MenuItemFields::new_submenu(entry.label)
+            } else if entry.no_account {
+                MenuItemFields::new(entry.label)
+                    .with_right_side_label(NO_ACCOUNT_LABEL, Properties::default())
+            } else {
+                MenuItemFields::new(entry.label)
+            };
+            fields
                 .with_on_select_action(WorkspaceAction::AgentWorkspace(
                     AgentWorkspaceAction::ChooseBrainsAndLaunch(entry.spec),
                 ))
@@ -137,6 +189,50 @@ pub fn menu_items(ctx: &AppContext) -> Vec<MenuItem<WorkspaceAction>> {
                 .into_item()
         })
         .collect()
+}
+
+pub fn submenu_account_choices(agent: &AgentId, ctx: &AppContext) -> Vec<AccountChoice> {
+    if !is_ready(ctx) {
+        return Vec::new();
+    }
+    let Some(launcher) = AgentRegistry::as_ref(ctx).launcher_for(agent, ctx) else {
+        return Vec::new();
+    };
+    let entry = entry_for(&launcher, ctx);
+    if entry.has_submenu() {
+        entry.accounts
+    } else {
+        Vec::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewTabTarget {
+    Builtin(BuiltinAgent),
+    Default,
+}
+
+pub fn spec_for_target(target: NewTabTarget, ctx: &AppContext) -> Option<LaunchSpec> {
+    if !is_ready(ctx) {
+        return None;
+    }
+    let registry = AgentRegistry::as_ref(ctx);
+    let launcher = match target {
+        NewTabTarget::Builtin(agent) => registry.launcher_for(&AgentId::Builtin(agent), ctx),
+        NewTabTarget::Default => registry.launchers(ctx).into_iter().next(),
+    }?;
+    Some(entry_for(&launcher, ctx).spec)
+}
+
+pub fn new_tab_for(
+    workspace: &mut Workspace,
+    target: NewTabTarget,
+    ctx: &mut ViewContext<Workspace>,
+) {
+    match spec_for_target(target, ctx) {
+        Some(spec) => choose_brains_and_launch(workspace, &spec, ctx),
+        None => log::warn!("No agent workspace launcher is available for {target:?}"),
+    }
 }
 
 pub fn open_chooser(workspace: &mut Workspace, ctx: &mut ViewContext<Workspace>) {
@@ -169,28 +265,28 @@ pub fn handle(workspace: &mut Workspace, spec: &LaunchSpec, ctx: &mut ViewContex
     {
         return;
     }
-    let Some(launcher) = AgentRegistry::as_ref(ctx)
-        .launchers(ctx)
-        .into_iter()
-        .find(|launcher| launcher.id == spec.agent)
-    else {
+    let Some(launcher) = AgentRegistry::as_ref(ctx).launcher_for(&spec.agent, ctx) else {
         log::warn!(
             "Agent workspace launcher is no longer available: {}",
             spec.agent
         );
         return;
     };
-    let extra_env = custom_agent_env(
+    let settings = AgentWorkspaceSettings::as_ref(ctx);
+    let extra_env = custom_agent_env(&spec.agent, settings.custom_agents.value());
+    let args = launch::launch_args(
         &spec.agent,
-        AgentWorkspaceSettings::as_ref(ctx).custom_agents.value(),
+        settings.skip_permissions.value(),
+        settings.extra_args.value(),
     );
+    let command = launch::command_line(&launcher.command, &args);
     let cwd = workspace.get_new_tab_startup_directory(
         NewSessionSource::Tab,
         Some(ctx.window_id()),
         None,
         ctx,
     );
-    let template = launch::pane_template(&launcher.command, spec, cwd, extra_env);
+    let template = launch::pane_template(&command, spec, cwd, extra_env);
     let title = launch::tab_title(&launcher.display_name, spec.account.as_ref());
     workspace.add_tab_with_pane_layout(
         PanesLayout::Template(template),
