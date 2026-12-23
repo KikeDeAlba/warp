@@ -199,3 +199,13 @@ fn error_codes_compare_without_case() {
     assert!(is_usage_error("usage"));
     assert!(!is_usage_error("not_found"));
 }
+
+#[test]
+fn brain_shared_flag_defaults_to_false_and_parses_when_present() {
+    let legacy: Brain = serde_json::from_str(BRAIN).unwrap();
+    assert!(!legacy.shared);
+
+    let shared: Brain =
+        serde_json::from_str(r#"{"name":"initech","notes":3,"rules":1,"shared":true}"#).unwrap();
+    assert!(shared.shared);
+}

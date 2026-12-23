@@ -1,8 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use chrono::{DateTime, Local};
+
+use crate::agent_workspace::fs_util::write_atomic;
 use crate::agent_workspace::ids::is_valid_name;
-use crate::agent_workspace::rules::render::{RenderAgent, parse_frontmatter, render_for_agent};
+use crate::agent_workspace::rules::render::{
+    RenderAgent, has_agent_blocks, parse_frontmatter, render_for_agent,
+};
 
 /// Frontmatter keys a subagent source may use.
 pub const KNOWN_FIELDS: &[&str] = &[
@@ -15,6 +20,27 @@ pub const KNOWN_FIELDS: &[&str] = &[
 ];
 pub const KNOWN_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 pub const MAX_TURNS_LIMIT: u32 = 500;
+pub const KNOWN_TOOLS: &[&str] = &[
+    "Read",
+    "Grep",
+    "Glob",
+    "Edit",
+    "Write",
+    "Bash",
+    "WebFetch",
+    "WebSearch",
+    "Agent",
+    "NotebookEdit",
+    "TodoWrite",
+    "Skill",
+];
+pub const MODEL_SUGGESTIONS: &[&str] = &["inherit", "sonnet", "opus", "haiku"];
+pub const TRASH_DIR: &str = ".trash";
+const SOURCE_FILE_MODE: u32 = 0o644;
+const FORM_BODY_TEMPLATE: &str =
+    "You are a focused subagent. Explain what you do and what you return.\n";
+const FORM_DESCRIPTION_TEMPLATE: &str =
+    "Describe when the main agent should delegate to this subagent.";
 
 pub const SUBAGENT_TEMPLATE: &str = "---
 name: {name}
@@ -263,6 +289,249 @@ pub fn create_subagent_source(dir: &Path) -> io::Result<PathBuf> {
         SUBAGENT_TEMPLATE.replace("{name}", name).as_bytes(),
     )?;
     Ok(path)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubagentForm {
+    pub name: String,
+    pub description: String,
+    pub tools: Option<Vec<String>>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub max_turns: Option<u32>,
+    pub body: String,
+}
+
+impl SubagentForm {
+    pub fn template(dir: &Path) -> Self {
+        let name = new_subagent_path(dir)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("new-subagent")
+            .to_owned();
+        Self {
+            name,
+            description: FORM_DESCRIPTION_TEMPLATE.to_owned(),
+            tools: Some(vec!["Read".to_owned(), "Grep".to_owned(), "Glob".to_owned()]),
+            model: None,
+            effort: None,
+            max_turns: None,
+            body: FORM_BODY_TEMPLATE.to_owned(),
+        }
+    }
+
+    pub fn from_markdown(markdown: &str, fallback_name: &str) -> Result<Self, String> {
+        let normalized = markdown.replace("\r\n", "\n");
+        let Some(after_open) = normalized.strip_prefix("---\n") else {
+            return Err("missing frontmatter".to_owned());
+        };
+        let Some(end) = after_open.find("\n---") else {
+            return Err("missing frontmatter".to_owned());
+        };
+        if has_agent_blocks(&after_open[..end]) {
+            return Err("the frontmatter has per-agent blocks; edit the .md file".to_owned());
+        }
+        let frontmatter = parse_frontmatter(&normalized);
+        if let Some(key) = frontmatter
+            .attributes
+            .keys()
+            .find(|key| !KNOWN_FIELDS.contains(&key.as_str()))
+        {
+            return Err(format!(
+                "unknown frontmatter key \"{key}\"; edit the .md file"
+            ));
+        }
+        let attribute = |key: &str| {
+            frontmatter
+                .attributes
+                .get(key)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+        };
+        let max_turns = match attribute("maxTurns") {
+            Some(value) => Some(value.parse::<u32>().map_err(|_| {
+                format!("maxTurns \"{value}\" is not a number; edit the .md file")
+            })?),
+            None => None,
+        };
+        Ok(Self {
+            name: attribute("name").unwrap_or(fallback_name).to_owned(),
+            description: attribute("description").unwrap_or_default().to_owned(),
+            tools: attribute("tools").map(split_tools),
+            model: attribute("model").map(str::to_owned),
+            effort: attribute("effort").map(str::to_owned),
+            max_turns,
+            body: frontmatter.body.trim_start_matches('\n').to_owned(),
+        })
+    }
+
+    pub fn to_markdown(&self) -> String {
+        let mut lines = vec![
+            "---".to_owned(),
+            format!("name: {}", frontmatter_value(&self.name)),
+            format!("description: {}", frontmatter_value(&self.description)),
+        ];
+        if let Some(tools) = &self.tools {
+            lines.push(format!("tools: {}", frontmatter_value(&tools.join(", "))));
+        }
+        if let Some(model) = self.model.as_deref().filter(|model| !model.trim().is_empty()) {
+            lines.push(format!("model: {}", frontmatter_value(model)));
+        }
+        if let Some(effort) = self
+            .effort
+            .as_deref()
+            .filter(|effort| !effort.trim().is_empty())
+        {
+            lines.push(format!("effort: {}", frontmatter_value(effort)));
+        }
+        if let Some(turns) = self.max_turns {
+            lines.push(format!("maxTurns: {turns}"));
+        }
+        lines.push("---".to_owned());
+        let body = self.body.replace("\r\n", "\n");
+        let body = body.trim_start_matches('\n').trim_end();
+        format!("{}\n\n{body}\n", lines.join("\n"))
+    }
+
+    pub fn validate(&self) -> Vec<String> {
+        if self.name.trim().is_empty() {
+            return vec!["name is required".to_owned()];
+        }
+        validate_source(&self.name, &self.to_markdown())
+    }
+}
+
+pub fn split_tools(tools: &str) -> Vec<String> {
+    tools
+        .split(',')
+        .map(str::trim)
+        .filter(|tool| !tool.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn frontmatter_value(value: &str) -> String {
+    let value = value.replace(['\r', '\n'], " ");
+    let value = value.trim();
+    let quote = |c: char| c == '"' || c == '\'';
+    if value.starts_with(quote) || value.ends_with(quote) {
+        format!("\"{value}\"")
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn save_subagent_form(
+    dir: &Path,
+    previous: Option<&Path>,
+    form: &SubagentForm,
+) -> io::Result<PathBuf> {
+    let errors = form.validate();
+    if !errors.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            errors.join("; "),
+        ));
+    }
+    let path = dir.join(format!("{}.md", form.name));
+    if previous != Some(path.as_path()) && path.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("a subagent named \"{}\" already exists", form.name),
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    write_atomic(&path, form.to_markdown().as_bytes(), SOURCE_FILE_MODE)?;
+    if let Some(previous) = previous.filter(|previous| *previous != path.as_path()) {
+        match fs::remove_file(previous) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(path)
+}
+
+pub fn duplicate_name(dir: &Path, name: &str) -> String {
+    let mut index = 1;
+    loop {
+        let suffix = if index == 1 {
+            "-copy".to_owned()
+        } else {
+            format!("-copy-{index}")
+        };
+        let base: String = name
+            .chars()
+            .take(64usize.saturating_sub(suffix.len()))
+            .collect();
+        let candidate = format!("{}{suffix}", base.trim_end_matches(['-', '.', '_']));
+        if !dir.join(format!("{candidate}.md")).exists() {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+pub fn duplicate_subagent(dir: &Path, path: &Path) -> io::Result<PathBuf> {
+    let markdown = fs::read_to_string(path)?;
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("subagent");
+    let name = duplicate_name(dir, stem);
+    let copy = rename_in_frontmatter(&markdown, &name);
+    let target = dir.join(format!("{name}.md"));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    io::Write::write_all(&mut options.open(&target)?, copy.as_bytes())?;
+    Ok(target)
+}
+
+fn rename_in_frontmatter(markdown: &str, name: &str) -> String {
+    let normalized = markdown.replace("\r\n", "\n");
+    let Some(after_open) = normalized.strip_prefix("---\n") else {
+        return normalized;
+    };
+    let Some(end) = after_open.find("\n---") else {
+        return normalized;
+    };
+    let (header, rest) = after_open.split_at(end);
+    let mut replaced = false;
+    let lines: Vec<String> = header
+        .split('\n')
+        .map(|line| {
+            if !replaced && line.starts_with("name:") {
+                replaced = true;
+                format!("name: {}", frontmatter_value(name))
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    let header = if replaced {
+        lines.join("\n")
+    } else {
+        format!("name: {}\n{header}", frontmatter_value(name))
+    };
+    format!("---\n{header}{rest}")
+}
+
+pub fn trash_subagent(dir: &Path, path: &Path, now: DateTime<Local>) -> io::Result<PathBuf> {
+    let trash = dir.join(TRASH_DIR);
+    fs::create_dir_all(&trash)?;
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("subagent");
+    let stamp = now.format("%Y%m%dT%H%M%S");
+    let mut target = trash.join(format!("{stem}-{stamp}.md"));
+    let mut index = 2;
+    while target.exists() {
+        target = trash.join(format!("{stem}-{stamp}-{index}.md"));
+        index += 1;
+    }
+    fs::rename(path, &target)?;
+    Ok(target)
 }
 
 #[cfg(test)]

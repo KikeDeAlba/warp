@@ -53,3 +53,10 @@ fn brain_list_drops_invalid_and_duplicates_keeping_order() {
         .collect();
     assert_eq!(brains, vec!["globex", "acme"]);
 }
+
+#[test]
+fn max_parallel_subagents_is_clamped() {
+    assert_eq!(clamp_max_parallel_subagents(0), 1);
+    assert_eq!(clamp_max_parallel_subagents(5), 5);
+    assert_eq!(clamp_max_parallel_subagents(99), 20);
+}

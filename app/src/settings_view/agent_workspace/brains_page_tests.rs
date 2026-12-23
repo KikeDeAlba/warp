@@ -10,6 +10,7 @@ fn brain(notes: u64, rules: u64, pending: u64) -> Brain {
         pending,
         created_at: None,
         updated_at: None,
+        shared: false,
     }
 }
 
@@ -144,9 +145,16 @@ fn shared_target_requires_the_share_box() {
     let mut status = GazeStatus::default();
     status.p2p.projects = vec!["acme".to_owned()];
     let loaded = StatusState::Loaded(status);
-    assert!(is_shared_brain(&loaded, &name("acme")));
-    assert!(!is_shared_brain(&loaded, &name("globex")));
-    assert!(!is_shared_brain(&StatusState::Unsupported, &name("acme")));
+    assert!(is_shared_brain(&[], &loaded, &name("acme")));
+    assert!(!is_shared_brain(&[], &loaded, &name("globex")));
+    assert!(!is_shared_brain(&[], &StatusState::Unsupported, &name("acme")));
+
+    let listed = vec![Brain {
+        shared: true,
+        ..counted("initech", 1, 0)
+    }];
+    assert!(is_shared_brain(&listed, &StatusState::Unknown, &name("initech")));
+    assert!(!is_shared_brain(&listed, &StatusState::Unknown, &name("acme")));
 
     assert!(!merge_allowed(true, false));
     assert!(merge_allowed(true, true));

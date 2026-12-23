@@ -74,3 +74,7 @@ fn event_touches(event: &BulkFilesystemWatcherEvent, accept: impl Fn(&Path) -> b
         .chain(event.moved.iter().flat_map(|(to, from)| [to, from]))
         .any(|path| accept(path))
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

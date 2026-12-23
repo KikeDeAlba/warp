@@ -666,6 +666,7 @@ const NEW_SESSION_SIDECAR_WIDTH: f32 = 300.;
 /// right-click menu.
 const MOVE_TO_GROUP_SIDECAR_POSITION_ID: &str = "move_to_group_sidecar";
 const MOVE_TO_GROUP_SIDECAR_WIDTH: f32 = 200.;
+const BRAINS_SIDECAR_POSITION_ID: &str = "agent_workspace_brains_sidecar";
 const NEW_SESSION_SIDECAR_SEARCH_BOX_HEIGHT: f32 = 32.;
 const NEW_SESSION_SIDECAR_SEARCH_BOX_HORIZONTAL_PADDING: f32 = 12.;
 const NEW_SESSION_SIDECAR_SEARCH_BOX_VERTICAL_PADDING: f32 = 6.;
@@ -900,6 +901,7 @@ type WorkspaceMenuHandles = (
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum NewSessionSidecarSelection {
     OpenWorktreeRepo { repo_path: String },
+    LaunchAgent(agent_workspace::new_tab::LaunchSpec),
 }
 
 #[derive(Debug, Default)]
@@ -1240,6 +1242,8 @@ pub struct Workspace {
     /// tab group; each selection dispatches `WorkspaceAction::MoveTabToGroup`.
     move_to_group_sidecar_menu: ViewHandle<Menu<WorkspaceAction>>,
     show_move_to_group_sidecar: bool,
+    brains_sidecar: ViewHandle<agent_workspace::brains::picker::BrainsPicker>,
+    brains_sidecar_session: Option<agent_workspace::ids::SessionId>,
     tab_config_action_sidecar_item: Option<SidecarItemKind>,
     tab_config_action_sidecar_mouse_states: crate::tab_configs::action_sidecar::SidecarMouseStates,
     remove_tab_config_confirmation_dialog: ViewHandle<RemoveTabConfigConfirmationDialog>,
@@ -2180,20 +2184,30 @@ impl Workspace {
         ModalViewState::new(modal)
     }
 
-    /// Opens the brains picker of the agent workspace before launching `spec`.
     pub fn open_agent_workspace_brains_modal(
         &mut self,
-        spec: agent_workspace::new_tab::LaunchSpec,
-        known: &[agent_workspace::gaze::types::Brain],
-        defaults: &[agent_workspace::ids::BrainName],
+        mut request: agent_workspace::new_tab::brains_modal::LaunchRequest,
         ctx: &mut ViewContext<Self>,
     ) {
+        if request.ask_directory {
+            if request.directory.is_none() {
+                request.directory = self
+                    .active_tab_pane_group()
+                    .as_ref(ctx)
+                    .active_session_path(ctx);
+            }
+            if request.completion.is_none() {
+                request.completion = self
+                    .get_active_input_view_handle(ctx)
+                    .and_then(|input| input.as_ref(ctx).completion_session_context(ctx));
+            }
+        }
         self.agent_workspace_brains_modal
             .view
             .update(ctx, |modal, ctx| {
                 modal
                     .body()
-                    .update(ctx, |body, ctx| body.open(spec, known, defaults, ctx));
+                    .update(ctx, |body, ctx| body.open(request, ctx));
             });
         self.agent_workspace_brains_modal.open();
         ctx.focus(&self.agent_workspace_brains_modal.view);
@@ -2207,6 +2221,159 @@ impl Workspace {
         self.agent_workspace_brains_modal.close();
         self.focus_active_tab(ctx);
         ctx.notify();
+    }
+
+    fn build_brains_sidecar(
+        ctx: &mut ViewContext<Self>,
+    ) -> ViewHandle<agent_workspace::brains::picker::BrainsPicker> {
+        use agent_workspace::brains::picker::{BrainsPicker, BrainsPickerOptions};
+
+        let picker = ctx.add_typed_action_view(|ctx| {
+            BrainsPicker::new(BrainsPickerOptions::tab_sidecar(), ctx)
+        });
+        ctx.subscribe_to_view(&picker, |me, _, event, ctx| {
+            me.handle_brains_sidecar_event(event, ctx);
+        });
+        picker
+    }
+
+    fn handle_brains_sidecar_event(
+        &mut self,
+        event: &agent_workspace::brains::picker::BrainsPickerEvent,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        use agent_workspace::brains::BrainsTabAction;
+        use agent_workspace::brains::picker::BrainsPickerEvent;
+
+        match event {
+            BrainsPickerEvent::Changed(brains) => {
+                if let Some(session) = self.brains_sidecar_session {
+                    agent_workspace::brains::handle_tab_action(
+                        self,
+                        &BrainsTabAction::Set {
+                            session,
+                            brains: brains.clone(),
+                        },
+                        ctx,
+                    );
+                }
+            }
+            BrainsPickerEvent::Manage => {
+                self.close_tab_right_click_menu_from_brains_sidecar(ctx);
+                agent_workspace::brains::handle_tab_action(
+                    self,
+                    &BrainsTabAction::OpenSettings,
+                    ctx,
+                );
+            }
+            BrainsPickerEvent::Submit | BrainsPickerEvent::Close => {
+                self.close_tab_right_click_menu_from_brains_sidecar(ctx);
+            }
+        }
+    }
+
+    fn close_tab_right_click_menu_from_brains_sidecar(&mut self, ctx: &mut ViewContext<Self>) {
+        self.show_tab_right_click_menu = None;
+        self.hide_brains_sidecar(ctx);
+        self.hide_move_to_group_sidecar(ctx);
+        self.focus_active_tab(ctx);
+        ctx.notify();
+    }
+
+    fn update_brains_sidecar(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some((tab_index, _)) = self.show_tab_right_click_menu else {
+            return;
+        };
+        let hovered = self.tab_right_click_menu.read(ctx, |menu, _| {
+            let idx = menu.hovered_index()?;
+            let label = match menu.items().get(idx)? {
+                MenuItem::Item(fields) => Some(fields.label().to_string()),
+                _ => None,
+            };
+            Some((idx, label))
+        });
+        let Some((hovered_index, hovered_label)) = hovered else {
+            return;
+        };
+        if hovered_label.as_deref() != Some(agent_workspace::brains::BRAINS_SUBMENU_LABEL) {
+            self.hide_brains_sidecar(ctx);
+            return;
+        }
+        let Some(session) = self
+            .tabs
+            .get(tab_index)
+            .and_then(|tab| tab.agent_workspace_session(ctx))
+        else {
+            self.hide_brains_sidecar(ctx);
+            return;
+        };
+        if self.brains_sidecar_session != Some(session) {
+            let selected = agent_workspace::brains::session_brains(session, ctx);
+            self.brains_sidecar.update(ctx, |picker, ctx| {
+                picker.open(&selected, ctx);
+                picker.focus_search(ctx);
+            });
+            self.brains_sidecar_session = Some(session);
+        }
+        let sidecar_rect =
+            ctx.element_position_by_id_at_last_frame(self.window_id, BRAINS_SIDECAR_POSITION_ID);
+        self.tab_right_click_menu.update(ctx, |menu, _| {
+            menu.set_safe_zone_target(sidecar_rect);
+            menu.set_submenu_being_shown_for_item_index(Some(hovered_index));
+        });
+        ctx.notify();
+    }
+
+    fn hide_brains_sidecar(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.brains_sidecar_session.take().is_none() {
+            return;
+        }
+        self.tab_right_click_menu.update(ctx, |menu, _| {
+            menu.set_safe_zone_target(None);
+            menu.set_submenu_being_shown_for_item_index(None);
+        });
+        if self.show_tab_right_click_menu.is_some() {
+            ctx.focus(&self.tab_right_click_menu);
+        }
+        ctx.notify();
+    }
+
+    fn add_brains_sidecar_overlay(&self, stack: &mut Stack, app: &AppContext) {
+        if self.brains_sidecar_session.is_none() {
+            return;
+        }
+        let columns = self.brains_sidecar.as_ref(app).options().columns;
+        let width = agent_workspace::brains::picker::picker_width(columns);
+        let element = SavePosition::new(
+            ChildView::new(&self.brains_sidecar).finish(),
+            BRAINS_SIDECAR_POSITION_ID,
+        )
+        .finish();
+        let anchor = agent_workspace::brains::BRAINS_SUBMENU_LABEL;
+        let (offset, parent_anchor, child_anchor) =
+            if self.should_render_sidecar_left(anchor, width, app) {
+                (
+                    vec2f(-4., 0.),
+                    PositionedElementAnchor::TopLeft,
+                    ChildAnchor::TopRight,
+                )
+            } else {
+                (
+                    vec2f(4., 0.),
+                    PositionedElementAnchor::TopRight,
+                    ChildAnchor::TopLeft,
+                )
+            };
+        stack.add_positioned_overlay_child(
+            element,
+            OffsetPositioning::offset_from_save_position_element(
+                anchor,
+                offset,
+                PositionedElementOffsetBounds::WindowByPosition,
+                parent_anchor,
+                child_anchor,
+            ),
+        );
     }
 
     fn build_session_config_modal(
@@ -3153,6 +3320,7 @@ impl Workspace {
 
         let tab_config_params_modal = Self::build_tab_config_params_modal(ctx);
         let agent_workspace_brains_modal = Self::build_agent_workspace_brains_modal(ctx);
+        let brains_sidecar = Self::build_brains_sidecar(ctx);
         let new_worktree_modal = Self::build_new_worktree_modal(ctx);
 
         let session_config_modal = Self::build_session_config_modal(ctx);
@@ -3656,6 +3824,8 @@ impl Workspace {
             new_session_sidecar_add_repo_mouse_state: Default::default(),
             move_to_group_sidecar_menu,
             show_move_to_group_sidecar: false,
+            brains_sidecar,
+            brains_sidecar_session: None,
             tab_config_action_sidecar_item: None,
             tab_config_action_sidecar_mouse_states: Default::default(),
             remove_tab_config_confirmation_dialog:
@@ -7099,7 +7269,12 @@ impl Workspace {
         }
 
         if agent_workspace::is_enabled() {
-            menu_items.extend(agent_workspace::new_tab::menu_items(ctx));
+            let agent_items = agent_workspace::new_tab::menu_items(ctx);
+            if !agent_items.is_empty() {
+                menu_items.push(MenuItem::Separator);
+                menu_items.extend(agent_items);
+                menu_items.push(MenuItem::Separator);
+            }
         }
 
         // 3. Cloud Agent (if flags enabled)
@@ -8199,6 +8374,7 @@ impl Workspace {
         if self.show_tab_right_click_menu.is_some() {
             self.show_tab_right_click_menu = None;
             self.hide_move_to_group_sidecar(ctx);
+            self.hide_brains_sidecar(ctx);
             ctx.notify();
             return;
         }
@@ -10246,6 +10422,9 @@ impl Workspace {
             NewSessionSidecarSelection::OpenWorktreeRepo { repo_path } => {
                 self.open_worktree_in_repo(repo_path, ctx);
             }
+            NewSessionSidecarSelection::LaunchAgent(spec) => {
+                agent_workspace::new_tab::choose_brains_and_launch(self, &spec, ctx);
+            }
         }
     }
 
@@ -10319,6 +10498,7 @@ impl Workspace {
                 self.show_tab_group_right_click_menu = None;
                 self.show_tab_selection_right_click_menu = None;
                 self.hide_move_to_group_sidecar(ctx);
+                self.hide_brains_sidecar(ctx);
                 if !self.current_workspace_state.is_tab_being_renamed()
                     && !self.current_workspace_state.is_any_pane_being_renamed()
                     && !self
@@ -10331,6 +10511,7 @@ impl Workspace {
             }
             MenuEvent::ItemHovered | MenuEvent::ItemSelected => {
                 self.update_move_to_group_sidecar(ctx);
+                self.update_brains_sidecar(ctx);
             }
         }
     }
@@ -10957,6 +11138,74 @@ impl Workspace {
         }
     }
 
+    fn configure_agent_accounts_new_session_sidecar(
+        &mut self,
+        hovered_index: usize,
+        ctx: &mut ViewContext<Self>,
+    ) -> bool {
+        if !agent_workspace::is_enabled() {
+            return false;
+        }
+        let hovered_agent = self.new_session_dropdown_menu.read(ctx, |menu, _| {
+            menu.items()
+                .get(hovered_index)
+                .and_then(MenuItem::item_on_select_action)
+                .and_then(|action| match action {
+                    WorkspaceAction::AgentWorkspace(
+                        agent_workspace::workspace_actions::AgentWorkspaceAction::ChooseBrainsAndLaunch(
+                            spec,
+                        ),
+                    ) => Some(spec.agent.clone()),
+                    _ => None,
+                })
+        });
+        let Some(agent) = hovered_agent else {
+            return false;
+        };
+        let choices = agent_workspace::new_tab::submenu_account_choices(&agent, ctx);
+        if choices.is_empty() {
+            return false;
+        }
+        let items: Vec<MenuItem<NewSessionSidecarSelection>> = choices
+            .into_iter()
+            .map(|choice| {
+                let spec = agent_workspace::new_tab::LaunchSpec::new(
+                    agent.clone(),
+                    Some(choice.account.clone()),
+                );
+                let item = MenuItemFields::new(choice.account.to_string())
+                    .with_on_select_action(NewSessionSidecarSelection::LaunchAgent(spec));
+                if choice.is_default {
+                    item.with_icon(icons::Icon::Check).with_right_side_label(
+                        agent_workspace::new_tab::DEFAULT_ACCOUNT_LABEL,
+                        Properties::default(),
+                    )
+                } else {
+                    item
+                }
+                .into_item()
+            })
+            .collect();
+
+        self.tab_config_action_sidecar_item = None;
+        self.worktree_sidecar_active = false;
+        self.new_session_sidecar_menu.update(ctx, |menu, view_ctx| {
+            menu.clear_pinned_header_builder();
+            menu.clear_pinned_footer_builder();
+            menu.set_content_padding_overrides(None, None);
+            menu.set_items(items, view_ctx);
+            menu.reset_selection(view_ctx);
+        });
+        self.show_new_session_sidecar = true;
+        let sidecar_rect = ctx
+            .element_position_by_id_at_last_frame(self.window_id, NEW_SESSION_SIDECAR_POSITION_ID);
+        self.new_session_dropdown_menu.update(ctx, |menu, _| {
+            menu.set_safe_zone_target(sidecar_rect);
+            menu.set_submenu_being_shown_for_item_index(Some(hovered_index));
+        });
+        true
+    }
+
     fn refresh_worktree_sidecar_if_active(&mut self, ctx: &mut ViewContext<Self>) {
         if !self.worktree_sidecar_active {
             return;
@@ -11009,6 +11258,11 @@ impl Workspace {
             }
             return;
         };
+
+        if self.configure_agent_accounts_new_session_sidecar(hovered_index, ctx) {
+            ctx.notify();
+            return;
+        }
 
         match label.as_str() {
             "New worktree config" => {
@@ -27370,6 +27624,7 @@ impl View for Workspace {
                 }
 
                 self.add_move_to_group_sidecar_overlay(&mut stack, app);
+                self.add_brains_sidecar_overlay(&mut stack, app);
             }
         }
 

@@ -645,6 +645,12 @@ impl<A: Action + Clone> MenuItemFields<A> {
         })
     }
 
+    pub fn new_submenu_with_stacked_label<T: Into<String>>(title: T, subtitle: T) -> Self {
+        let mut fields = Self::new_with_stacked_label(title, subtitle);
+        fields.any.has_submenu = true;
+        fields
+    }
+
     pub fn new_with_icon(icon_path: &'static str, icon_color: Fill, icon_label: String) -> Self {
         Self::from_label(MenuItemLabel::Icon {
             path: icon_path,

@@ -23,6 +23,9 @@ use super::brain_detail_view::{BrainDetailEvent, BrainDetailView};
 use super::brain_merge_modal::{BrainPickerEvent, BrainPickerModal, BrainPickerPurpose};
 use super::brain_name_modal::{BrainNameModal, BrainNameModalEvent, BrainNameMode};
 use crate::agent_workspace;
+use crate::agent_workspace::brains::picker::{
+    BrainsPicker, BrainsPickerEvent, BrainsPickerOptions,
+};
 use crate::agent_workspace::brains::{
     BrainChange, BrainsModel, BrainsModelEvent, apply_brain_change, error_message,
 };
@@ -61,7 +64,6 @@ pub enum BrainsPageAction {
     ConfirmMerge,
     RefreshStatus,
     RestartDaemon,
-    ToggleDefault(BrainName),
     OpenAssign(String),
     Discard(String),
     SaveGazePath,
@@ -87,7 +89,6 @@ enum StatusState {
 struct BrainRowState {
     open: MouseStateHandle,
     merge_checkbox: MouseStateHandle,
-    default_checkbox: MouseStateHandle,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -126,6 +127,7 @@ pub struct BrainsPageView {
     restarting: bool,
     status_refresh_button: MouseStateHandle,
     restart_button: MouseStateHandle,
+    default_picker: ViewHandle<BrainsPicker>,
     form: Option<InlineForm>,
     brain_rows: HashMap<String, BrainRowState>,
     pending_rows: HashMap<String, PendingRowState>,
@@ -201,6 +203,20 @@ impl BrainsPageView {
             }
         });
 
+        let default_picker = ctx.add_typed_action_view(|ctx| {
+            BrainsPicker::new(BrainsPickerOptions::settings_page(), ctx)
+        });
+        let defaults = default_brains(ctx);
+        default_picker.update(ctx, |picker, ctx| picker.open(&defaults, ctx));
+        ctx.subscribe_to_view(&default_picker, |me, _, event, ctx| {
+            if let BrainsPickerEvent::Changed(brains) = event {
+                let brains = brains.clone();
+                me.update_brains(ctx, move |model, ctx| {
+                    model.set_default_brains(&brains, ctx)
+                });
+            }
+        });
+
         let gaze_path_editor = ctx.add_typed_action_view(|ctx| {
             let appearance = Appearance::as_ref(ctx);
             let options = SingleLineEditorOptions {
@@ -260,6 +276,7 @@ impl BrainsPageView {
             restarting: false,
             status_refresh_button: MouseStateHandle::default(),
             restart_button: MouseStateHandle::default(),
+            default_picker,
             form: None,
             brain_rows: HashMap::new(),
             pending_rows: HashMap::new(),
@@ -272,7 +289,14 @@ impl BrainsPageView {
         view
     }
 
+    fn sync_default_picker(&mut self, ctx: &mut ViewContext<Self>) {
+        let defaults = default_brains(ctx);
+        self.default_picker
+            .update(ctx, |picker, ctx| picker.set_selected(&defaults, ctx));
+    }
+
     fn handle_brains_event(&mut self, event: &BrainsModelEvent, ctx: &mut ViewContext<Self>) {
+        self.sync_default_picker(ctx);
         match event {
             BrainsModelEvent::Changed => {}
             BrainsModelEvent::OperationSucceeded(message) => {
@@ -421,7 +445,7 @@ impl BrainsPageView {
             Vec::new()
         };
         let plan = merge_plan(&brains, &mode.selected, &target);
-        let shared = is_shared_brain(&self.status, &target);
+        let shared = is_shared_brain(&brains, &self.status, &target);
         if plan.sources.is_empty() || !merge_allowed(shared, mode.share) {
             return;
         }
@@ -1017,7 +1041,13 @@ pub fn merge_plan(brains: &[Brain], selected: &[BrainName], target: &BrainName) 
     plan
 }
 
-fn is_shared_brain(status: &StatusState, brain: &BrainName) -> bool {
+fn is_shared_brain(brains: &[Brain], status: &StatusState, brain: &BrainName) -> bool {
+    if brains
+        .iter()
+        .any(|known| known.name == brain.as_str() && known.shared)
+    {
+        return true;
+    }
     match status {
         StatusState::Loaded(status) => status
             .p2p
@@ -1164,7 +1194,7 @@ impl BrainListWidget {
         match &plan {
             Some((target, plan)) if !plan.sources.is_empty() => {
                 column.add_child(body_text(appearance, merge_summary(plan, target)));
-                let shared = is_shared_brain(&view.status, target);
+                let shared = is_shared_brain(brains, &view.status, target);
                 if shared {
                     column.add_child(
                         appearance
@@ -1247,6 +1277,14 @@ impl BrainListWidget {
     }
 }
 
+fn default_brains(ctx: &AppContext) -> Vec<BrainName> {
+    if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+        parse_brain_list(AgentWorkspaceSettings::as_ref(ctx).default_brains.value())
+    } else {
+        Vec::new()
+    }
+}
+
 struct DefaultBrainsWidget;
 
 impl SettingsWidget for DefaultBrainsWidget {
@@ -1264,35 +1302,8 @@ impl SettingsWidget for DefaultBrainsWidget {
         &self,
         view: &BrainsPageView,
         appearance: &Appearance,
-        app: &AppContext,
+        _app: &AppContext,
     ) -> Box<dyn Element> {
-        let defaults = if app.has_singleton_model::<AgentWorkspaceSettings>() {
-            parse_brain_list(AgentWorkspaceSettings::as_ref(app).default_brains.value())
-        } else {
-            Vec::new()
-        };
-        let mut checkboxes = Wrap::row().with_spacing(16.).with_run_spacing(8.);
-        for brain in BrainsModel::as_ref(app).brains() {
-            let (Some(state), Ok(name)) = (
-                view.brain_rows.get(&brain.name),
-                BrainName::new(brain.name.as_str()),
-            ) else {
-                continue;
-            };
-            let checked = defaults.contains(&name);
-            checkboxes.add_child(
-                appearance
-                    .ui_builder()
-                    .checkbox(state.default_checkbox.clone(), Some(12.))
-                    .with_label(appearance.ui_builder().span(brain.name.clone()))
-                    .check(checked)
-                    .build()
-                    .on_click(move |ctx, _, _| {
-                        ctx.dispatch_typed_action(BrainsPageAction::ToggleDefault(name.clone()))
-                    })
-                    .finish(),
-            );
-        }
         Container::new(
             Flex::column()
                 .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -1302,7 +1313,7 @@ impl SettingsWidget for DefaultBrainsWidget {
                     appearance,
                     "Loaded in every new tab and split. None selected means new tabs have no memory.",
                 ))
-                .with_child(checkboxes.finish())
+                .with_child(ChildView::new(&view.default_picker).finish())
                 .finish(),
         )
         .with_margin_top(16.)
@@ -1567,17 +1578,6 @@ impl TypedActionView for BrainsPageView {
                     picker.open(purpose, &known, &suggested, ctx)
                 });
             }
-            BrainsPageAction::ToggleDefault(brain) => {
-                let brain = brain.clone();
-                self.update_brains(ctx, move |model, ctx| {
-                    let defaults = if ctx.has_singleton_model::<AgentWorkspaceSettings>() {
-                        parse_brain_list(AgentWorkspaceSettings::as_ref(ctx).default_brains.value())
-                    } else {
-                        Vec::new()
-                    };
-                    model.set_default_brain(&brain, !defaults.contains(&brain), ctx);
-                });
-            }
             BrainsPageAction::Discard(id) => {
                 let id = id.clone();
                 self.update_brains(ctx, move |model, ctx| model.discard_pending(id, ctx));
@@ -1604,6 +1604,9 @@ impl SettingsPageMeta for BrainsPageView {
     }
 
     fn on_page_selected(&mut self, _allow_steal_focus: bool, ctx: &mut ViewContext<Self>) {
+        let defaults = default_brains(ctx);
+        self.default_picker
+            .update(ctx, |picker, ctx| picker.open(&defaults, ctx));
         self.update_brains(ctx, |model, ctx| {
             model.start(ctx);
             model.refresh_all(ctx);

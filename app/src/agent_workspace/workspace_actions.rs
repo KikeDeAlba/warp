@@ -7,6 +7,7 @@ use crate::workspace::Workspace;
 pub enum AgentWorkspaceAction {
     NewTab(new_tab::LaunchSpec),
     ChooseBrainsAndLaunch(new_tab::LaunchSpec),
+    NewTabFor(new_tab::NewTabTarget),
     Brains(brains::BrainsTabAction),
 }
 
@@ -23,6 +24,7 @@ pub fn handle(
         AgentWorkspaceAction::ChooseBrainsAndLaunch(spec) => {
             new_tab::choose_brains_and_launch(workspace, spec, ctx)
         }
+        AgentWorkspaceAction::NewTabFor(target) => new_tab::new_tab_for(workspace, *target, ctx),
         AgentWorkspaceAction::Brains(action) => brains::handle_tab_action(workspace, action, ctx),
     }
 }

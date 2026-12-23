@@ -39,6 +39,8 @@ pub fn init(ctx: &mut AppContext) {
     ctx.add_singleton_model(|_| subagents::SubagentSync::new());
     ctx.add_singleton_model(|_| brains::BrainsModel::new());
     new_tab::brains_modal::init(ctx);
+    brains::picker::init(ctx);
+    new_tab::keybindings::init(ctx);
     accounts::AccountStore::handle(ctx).update(ctx, |store, ctx| store.ensure_loaded(ctx));
     agents::AgentRegistry::handle(ctx).update(ctx, |registry, ctx| registry.ensure_detected(ctx));
     rules::RulesSync::handle(ctx).update(ctx, |sync, ctx| sync.start(ctx));

@@ -51,3 +51,15 @@ fn custom_agent_details_show_command_detection_and_accounts() {
         "globex-bot --tui · /Users/demo/bin/globex-bot · per account"
     );
 }
+
+#[test]
+fn skip_permissions_details_name_the_flag_or_its_absence() {
+    assert_eq!(
+        skip_permissions_details(BuiltinAgent::Claude),
+        "Skip permission prompts adds --allow-dangerously-skip-permissions"
+    );
+    assert_eq!(
+        skip_permissions_details(BuiltinAgent::Gemini),
+        "gemini has no option to skip permission prompts"
+    );
+}
