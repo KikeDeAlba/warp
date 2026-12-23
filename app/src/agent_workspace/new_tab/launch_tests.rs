@@ -97,14 +97,24 @@ fn builtin_agents_skip_permissions_by_default() {
         &HashMap::new(),
     );
 
-    assert_eq!(args, vec!["--allow-dangerously-skip-permissions".to_owned()]);
+    assert_eq!(
+        args,
+        vec!["--allow-dangerously-skip-permissions".to_owned()]
+    );
 }
 
 #[test]
 fn skip_permissions_can_be_turned_off_per_agent() {
     let skip = HashMap::from([("codex".to_owned(), false)]);
 
-    assert!(launch_args(&AgentId::Builtin(BuiltinAgent::Codex), &skip, &HashMap::new()).is_empty());
+    assert!(
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::Codex),
+            &skip,
+            &HashMap::new()
+        )
+        .is_empty()
+    );
     assert_eq!(
         launch_args(
             &AgentId::Builtin(BuiltinAgent::OpenCode),
@@ -138,12 +148,19 @@ fn agents_without_a_skip_flag_get_none() {
 #[test]
 fn extra_args_are_split_like_a_shell_and_follow_the_skip_flag() {
     let extra = HashMap::from([
-        ("claude".to_owned(), "--model opus --add-dir '/Users/demo/Acme Docs'".to_owned()),
+        (
+            "claude".to_owned(),
+            "--model opus --add-dir '/Users/demo/Acme Docs'".to_owned(),
+        ),
         ("custom:globex-bot".to_owned(), "--tui".to_owned()),
     ]);
 
     assert_eq!(
-        launch_args(&AgentId::Builtin(BuiltinAgent::Claude), &HashMap::new(), &extra),
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::Claude),
+            &HashMap::new(),
+            &extra
+        ),
         vec![
             "--allow-dangerously-skip-permissions".to_owned(),
             "--model".to_owned(),
@@ -153,7 +170,11 @@ fn extra_args_are_split_like_a_shell_and_follow_the_skip_flag() {
         ]
     );
     assert_eq!(
-        launch_args(&AgentId::Custom("globex-bot".to_owned()), &HashMap::new(), &extra),
+        launch_args(
+            &AgentId::Custom("globex-bot".to_owned()),
+            &HashMap::new(),
+            &extra
+        ),
         vec!["--tui".to_owned()]
     );
 }
@@ -163,7 +184,11 @@ fn unparsable_extra_args_are_ignored() {
     let extra = HashMap::from([("cursor".to_owned(), "--model 'unterminated".to_owned())]);
 
     assert_eq!(
-        launch_args(&AgentId::Builtin(BuiltinAgent::Cursor), &HashMap::new(), &extra),
+        launch_args(
+            &AgentId::Builtin(BuiltinAgent::Cursor),
+            &HashMap::new(),
+            &extra
+        ),
         vec!["--force".to_owned()]
     );
 }
@@ -174,7 +199,11 @@ fn command_line_quotes_each_argument() {
     assert_eq!(
         command_line(
             "globex-bot --tui",
-            &["--name".to_owned(), "Acme Corp".to_owned(), "$HOME;rm".to_owned()]
+            &[
+                "--name".to_owned(),
+                "Acme Corp".to_owned(),
+                "$HOME;rm".to_owned()
+            ]
         ),
         "globex-bot --tui --name 'Acme Corp' '$HOME;rm'"
     );

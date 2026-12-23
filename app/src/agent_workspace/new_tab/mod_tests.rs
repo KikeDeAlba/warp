@@ -33,7 +33,10 @@ fn labels(entries: &[ChooserEntry]) -> Vec<&str> {
 }
 
 fn names(choices: &[AccountChoice]) -> Vec<&str> {
-    choices.iter().map(|choice| choice.account.as_str()).collect()
+    choices
+        .iter()
+        .map(|choice| choice.account.as_str())
+        .collect()
 }
 
 fn claude() -> Launcher {
@@ -66,8 +69,15 @@ fn menu_lists_one_entry_per_agent_in_launcher_order() {
 
     let entries = chooser_entries(&launchers, &accounts, Some(&account_name("acme")));
 
-    assert_eq!(labels(&entries), vec!["Claude Code", "OpenCode", "Globex Bot"]);
-    assert!(!labels(&entries).iter().any(|label| label.contains("global")));
+    assert_eq!(
+        labels(&entries),
+        vec!["Claude Code", "OpenCode", "Globex Bot"]
+    );
+    assert!(
+        !labels(&entries)
+            .iter()
+            .any(|label| label.contains("global"))
+    );
 }
 
 #[test]
@@ -183,7 +193,10 @@ fn custom_agent_with_account_env_accepts_every_account() {
         "globex-bot",
         true,
     );
-    let accounts = vec![account("acme", false, false), account("globex", false, false)];
+    let accounts = vec![
+        account("acme", false, false),
+        account("globex", false, false),
+    ];
 
     let entry = chooser_entry(&custom, &accounts, Some(&account_name("globex")));
 

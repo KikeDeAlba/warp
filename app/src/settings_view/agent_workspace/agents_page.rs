@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use settings::Setting as _;
 use warpui::elements::{
-    ConstrainedBox, Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle,
-    ParentElement, Text,
+    ConstrainedBox, Container, CrossAxisAlignment, Expanded, Flex, MouseStateHandle, ParentElement,
+    Text,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
@@ -145,7 +145,10 @@ impl AgentsPageView {
         }
     }
 
-    fn extra_args_editor(agent: BuiltinAgent, ctx: &mut ViewContext<Self>) -> ViewHandle<EditorView> {
+    fn extra_args_editor(
+        agent: BuiltinAgent,
+        ctx: &mut ViewContext<Self>,
+    ) -> ViewHandle<EditorView> {
         let editor = ctx.add_typed_action_view(|ctx| {
             let appearance = Appearance::as_ref(ctx);
             let options = SingleLineEditorOptions {
@@ -573,7 +576,10 @@ impl SettingsWidget for BuiltinAgentsWidget {
 pub fn skip_permissions_details(agent: BuiltinAgent) -> String {
     match agent.skip_permissions_flag() {
         Some(flag) => format!("Skip permission prompts adds {flag}"),
-        None => format!("{} has no option to skip permission prompts", agent.executable()),
+        None => format!(
+            "{} has no option to skip permission prompts",
+            agent.executable()
+        ),
     }
 }
 
@@ -592,10 +598,14 @@ impl SettingsWidget for LaunchOptionsWidget {
         appearance: &Appearance,
         app: &AppContext,
     ) -> Box<dyn Element> {
-        let skip_map = app
-            .has_singleton_model::<AgentWorkspaceSettings>()
-            .then(|| AgentWorkspaceSettings::as_ref(app).skip_permissions.value().clone())
-            .unwrap_or_default();
+        let skip_map = if app.has_singleton_model::<AgentWorkspaceSettings>() {
+            AgentWorkspaceSettings::as_ref(app)
+                .skip_permissions
+                .value()
+                .clone()
+        } else {
+            HashMap::new()
+        };
         let mut column = Flex::column().with_child(
             Container::new(
                 Text::new(
@@ -641,11 +651,9 @@ impl SettingsWidget for LaunchOptionsWidget {
             let trailing = Flex::row()
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_child(
-                    Container::new(
-                        ConstrainedBox::new(input).with_width(240.).finish(),
-                    )
-                    .with_margin_right(12.)
-                    .finish(),
+                    Container::new(ConstrainedBox::new(input).with_width(240.).finish())
+                        .with_margin_right(12.)
+                        .finish(),
                 )
                 .with_child(switch)
                 .finish();

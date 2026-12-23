@@ -81,7 +81,9 @@ fn delete_warning_names_global_links_into_the_account() {
     assert_eq!(delete_link_warning(&[]), None);
     assert_eq!(
         delete_link_warning(&[".claude"]).as_deref(),
-        Some("~/.claude is a symlink into this account. Moving it to trash leaves ~/.claude broken.")
+        Some(
+            "~/.claude is a symlink into this account. Moving it to trash leaves ~/.claude broken."
+        )
     );
     assert_eq!(
         delete_link_warning(&[".claude", ".codex"]).as_deref(),

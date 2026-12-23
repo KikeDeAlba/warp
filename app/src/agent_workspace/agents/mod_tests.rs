@@ -247,9 +247,18 @@ fn detected_mask_has_only_found_agents() {
 fn skip_permissions_default_to_true_per_agent() {
     let map = HashMap::from([("codex".to_owned(), false), ("claude".to_owned(), true)]);
 
-    assert!(skip_permissions_enabled(&map, &AgentId::Builtin(BuiltinAgent::Claude)));
-    assert!(!skip_permissions_enabled(&map, &AgentId::Builtin(BuiltinAgent::Codex)));
-    assert!(skip_permissions_enabled(&map, &AgentId::Builtin(BuiltinAgent::Gemini)));
+    assert!(skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Claude)
+    ));
+    assert!(!skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Codex)
+    ));
+    assert!(skip_permissions_enabled(
+        &map,
+        &AgentId::Builtin(BuiltinAgent::Gemini)
+    ));
 }
 
 #[test]
@@ -296,7 +305,10 @@ fn launch_options_are_stored_per_agent_in_settings() {
             registry.set_extra_args(&custom, "", ctx).unwrap();
         });
         let extra = registry.read(&app, |_, ctx| {
-            AgentWorkspaceSettings::as_ref(ctx).extra_args.value().clone()
+            AgentWorkspaceSettings::as_ref(ctx)
+                .extra_args
+                .value()
+                .clone()
         });
         assert!(extra.is_empty());
     });

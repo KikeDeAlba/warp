@@ -130,8 +130,14 @@ fn skip_permissions_flags_match_each_cli() {
         BuiltinAgent::Codex.skip_permissions_flag(),
         Some("--dangerously-bypass-approvals-and-sandbox")
     );
-    assert_eq!(BuiltinAgent::OpenCode.skip_permissions_flag(), Some("--auto"));
-    assert_eq!(BuiltinAgent::Cursor.skip_permissions_flag(), Some("--force"));
+    assert_eq!(
+        BuiltinAgent::OpenCode.skip_permissions_flag(),
+        Some("--auto")
+    );
+    assert_eq!(
+        BuiltinAgent::Cursor.skip_permissions_flag(),
+        Some("--force")
+    );
     assert_eq!(
         BuiltinAgent::Antigravity.skip_permissions_flag(),
         Some("--dangerously-skip-permissions")
