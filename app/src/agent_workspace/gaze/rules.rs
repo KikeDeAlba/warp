@@ -8,7 +8,11 @@ use super::{GazeClient, GazeError};
 use crate::agent_workspace::ids::BrainName;
 
 pub fn ls_args(brain: &BrainName) -> Vec<String> {
-    vec!["rule".to_owned(), "ls".to_owned(), format!("--brain={brain}")]
+    vec![
+        "rule".to_owned(),
+        "ls".to_owned(),
+        format!("--brain={brain}"),
+    ]
 }
 
 pub fn add_args(brain: &BrainName) -> Vec<String> {

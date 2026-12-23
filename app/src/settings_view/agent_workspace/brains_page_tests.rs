@@ -101,7 +101,12 @@ fn merge_plan_skips_the_target_and_sums_sources() {
     ];
     let plan = merge_plan(
         &brains,
-        &[name("globex"), name("acme"), name("initech"), name("globex")],
+        &[
+            name("globex"),
+            name("acme"),
+            name("initech"),
+            name("globex"),
+        ],
         &name("acme"),
     );
     assert_eq!(plan.sources, vec![name("globex"), name("initech")]);
@@ -147,14 +152,26 @@ fn shared_target_requires_the_share_box() {
     let loaded = StatusState::Loaded(status);
     assert!(is_shared_brain(&[], &loaded, &name("acme")));
     assert!(!is_shared_brain(&[], &loaded, &name("globex")));
-    assert!(!is_shared_brain(&[], &StatusState::Unsupported, &name("acme")));
+    assert!(!is_shared_brain(
+        &[],
+        &StatusState::Unsupported,
+        &name("acme")
+    ));
 
     let listed = vec![Brain {
         shared: true,
         ..counted("initech", 1, 0)
     }];
-    assert!(is_shared_brain(&listed, &StatusState::Unknown, &name("initech")));
-    assert!(!is_shared_brain(&listed, &StatusState::Unknown, &name("acme")));
+    assert!(is_shared_brain(
+        &listed,
+        &StatusState::Unknown,
+        &name("initech")
+    ));
+    assert!(!is_shared_brain(
+        &listed,
+        &StatusState::Unknown,
+        &name("acme")
+    ));
 
     assert!(!merge_allowed(true, false));
     assert!(merge_allowed(true, true));

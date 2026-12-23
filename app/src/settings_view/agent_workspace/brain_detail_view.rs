@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use warpui::r#async::Timer;
 use warpui::elements::{
     Border, Clipped, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container,
     CornerRadius, CrossAxisAlignment, Element, Expanded, Fill, Flex, Hoverable, MouseStateHandle,
@@ -8,7 +9,6 @@ use warpui::elements::{
 use warpui::fonts::{Properties, Weight};
 use warpui::platform::Cursor;
 use warpui::prelude::ChildView;
-use warpui::r#async::Timer;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::ui_components::segmented_control::{
@@ -18,10 +18,9 @@ use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewCon
 
 use super::brains_page::{filter_brains, render_button};
 use crate::agent_workspace::brains::{BrainsModel, error_message};
-use crate::agent_workspace::gaze::GazeClient;
 use crate::agent_workspace::gaze::notes::{self, EDITABLE_KINDS, NoteEdit};
-use crate::agent_workspace::gaze::rules;
 use crate::agent_workspace::gaze::types::{Note, NoteSummary, PendingNote, Rule};
+use crate::agent_workspace::gaze::{GazeClient, rules};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
 use crate::editor::{
@@ -51,7 +50,10 @@ pub enum BrainDetailEvent {
     Rename(BrainName),
     Merge(BrainName),
     Changed,
-    ShowToast { message: String, flavor: ToastFlavor },
+    ShowToast {
+        message: String,
+        flavor: ToastFlavor,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,14 +191,21 @@ pub fn note_meta_label(note: &NoteSummary) -> String {
 }
 
 pub fn pending_for_brain<'a>(notes: &'a [PendingNote], brain: &BrainName) -> Vec<&'a PendingNote> {
-    let suggested = |note: &PendingNote| note.suggested_brains.iter().any(|name| name == brain.as_str());
+    let suggested = |note: &PendingNote| {
+        note.suggested_brains
+            .iter()
+            .any(|name| name == brain.as_str())
+    };
     let mut ordered: Vec<&PendingNote> = notes.iter().filter(|note| suggested(note)).collect();
     ordered.extend(notes.iter().filter(|note| !suggested(note)));
     ordered
 }
 
 pub fn kind_options(current: &str) -> Vec<String> {
-    let mut kinds: Vec<String> = EDITABLE_KINDS.iter().map(|kind| (*kind).to_owned()).collect();
+    let mut kinds: Vec<String> = EDITABLE_KINDS
+        .iter()
+        .map(|kind| (*kind).to_owned())
+        .collect();
     if !current.is_empty() && !kinds.iter().any(|kind| kind == current) {
         kinds.insert(0, current.to_owned());
     }
@@ -423,7 +432,12 @@ impl BrainDetailView {
     }
 
     fn schedule_search(&mut self, ctx: &mut ViewContext<Self>) {
-        let query = self.search_editor.as_ref(ctx).buffer_text(ctx).trim().to_owned();
+        let query = self
+            .search_editor
+            .as_ref(ctx)
+            .buffer_text(ctx)
+            .trim()
+            .to_owned();
         if query == self.applied_query {
             return;
         }
@@ -494,8 +508,7 @@ impl BrainDetailView {
         let Some(client) = Self::client(ctx) else {
             return;
         };
-        if self.selected_id.as_deref() == Some(id.as_str()) && self.panel_mode == PanelMode::View
-        {
+        if self.selected_id.as_deref() == Some(id.as_str()) && self.panel_mode == PanelMode::View {
             self.close_note();
             return;
         }
@@ -606,7 +619,11 @@ impl BrainDetailView {
             match result {
                 Ok(moved) => {
                     me.remove_note_from_list(&moved.id);
-                    me.toast(format!("Moved the note to {}", moved.project), ToastFlavor::Success, ctx);
+                    me.toast(
+                        format!("Moved the note to {}", moved.project),
+                        ToastFlavor::Success,
+                        ctx,
+                    );
                     ctx.emit(BrainDetailEvent::Changed);
                 }
                 Err(err) => me.toast(error_message(&err), ToastFlavor::Error, ctx),
@@ -689,7 +706,10 @@ impl BrainDetailView {
     }
 }
 
-fn single_line_editor(placeholder: &'static str, ctx: &mut ViewContext<BrainDetailView>) -> ViewHandle<EditorView> {
+fn single_line_editor(
+    placeholder: &'static str,
+    ctx: &mut ViewContext<BrainDetailView>,
+) -> ViewHandle<EditorView> {
     ctx.add_typed_action_view(move |ctx| {
         let appearance = Appearance::as_ref(ctx);
         let options = SingleLineEditorOptions {
@@ -724,28 +744,44 @@ fn tab_styles(app: &AppContext) -> UiComponentStyles {
 }
 
 fn text(appearance: &Appearance, content: impl Into<String>) -> Box<dyn Element> {
-    Text::new(content.into(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-        .with_color(appearance.theme().active_ui_text_color().into())
-        .finish()
+    Text::new(
+        content.into(),
+        appearance.ui_font_family(),
+        CONTENT_FONT_SIZE,
+    )
+    .with_color(appearance.theme().active_ui_text_color().into())
+    .finish()
 }
 
 fn secondary(appearance: &Appearance, content: impl Into<String>) -> Box<dyn Element> {
-    Text::new(content.into(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-        .with_color(appearance.theme().nonactive_ui_text_color().into())
-        .finish()
+    Text::new(
+        content.into(),
+        appearance.ui_font_family(),
+        CONTENT_FONT_SIZE,
+    )
+    .with_color(appearance.theme().nonactive_ui_text_color().into())
+    .finish()
 }
 
 fn strong(appearance: &Appearance, content: impl Into<String>) -> Box<dyn Element> {
-    Text::new(content.into(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-        .with_style(Properties::default().weight(Weight::Bold))
-        .with_color(appearance.theme().active_ui_text_color().into())
-        .finish()
+    Text::new(
+        content.into(),
+        appearance.ui_font_family(),
+        CONTENT_FONT_SIZE,
+    )
+    .with_style(Properties::default().weight(Weight::Bold))
+    .with_color(appearance.theme().active_ui_text_color().into())
+    .finish()
 }
 
 fn error_text(appearance: &Appearance, content: impl Into<String>) -> Box<dyn Element> {
-    Text::new(content.into(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-        .with_color(appearance.theme().ui_error_color())
-        .finish()
+    Text::new(
+        content.into(),
+        appearance.ui_font_family(),
+        CONTENT_FONT_SIZE,
+    )
+    .with_color(appearance.theme().ui_error_color())
+    .finish()
 }
 
 fn input(appearance: &Appearance, editor: &ViewHandle<EditorView>) -> Box<dyn Element> {
@@ -792,7 +828,12 @@ fn clickable_row(
 }
 
 impl BrainDetailView {
-    fn render_header(&self, brain: &BrainName, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render_header(
+        &self,
+        brain: &BrainName,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let known = app
             .has_singleton_model::<BrainsModel>()
             .then(|| {
@@ -851,7 +892,11 @@ impl BrainDetailView {
                     ))
                     .with_child(render_button(
                         appearance,
-                        if has_content { "Delete with notes" } else { "Delete" },
+                        if has_content {
+                            "Delete with notes"
+                        } else {
+                            "Delete"
+                        },
                         ButtonVariant::Error,
                         self.buttons.delete_confirm.clone(),
                         Some(BrainDetailAction::ConfirmDelete { force: has_content }),
@@ -1009,10 +1054,14 @@ impl BrainDetailView {
         let body = ConstrainedBox::new(
             ClippedScrollable::vertical(
                 self.body_scroll.clone(),
-                Text::new(note.body.clone(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                    .with_color(theme.active_ui_text_color().into())
-                    .with_selectable(true)
-                    .finish(),
+                Text::new(
+                    note.body.clone(),
+                    appearance.ui_font_family(),
+                    CONTENT_FONT_SIZE,
+                )
+                .with_color(theme.active_ui_text_color().into())
+                .with_selectable(true)
+                .finish(),
                 ScrollbarWidth::Auto,
                 theme.nonactive_ui_detail().into(),
                 theme.active_ui_detail().into(),
@@ -1161,7 +1210,12 @@ impl BrainDetailView {
             .finish()
     }
 
-    fn render_note_move(&self, note: &Note, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render_note_move(
+        &self,
+        note: &Note,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let query = self.move_search.as_ref(app).buffer_text(app);
         let mut column = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -1302,7 +1356,12 @@ impl BrainDetailView {
         column.finish()
     }
 
-    fn render_pending(&self, brain: &BrainName, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render_pending(
+        &self,
+        brain: &BrainName,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let mut column = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_spacing(SECTION_SPACING)
@@ -1396,7 +1455,9 @@ impl TypedActionView for BrainDetailView {
                 self.confirm_brain_delete = false;
                 if let Some(brain) = self.brain.clone() {
                     let force = *force;
-                    self.update_brains(ctx, move |model, ctx| model.remove_brain(brain, force, ctx));
+                    self.update_brains(ctx, move |model, ctx| {
+                        model.remove_brain(brain, force, ctx)
+                    });
                 }
             }
             BrainDetailAction::Retry => self.reload(ctx),

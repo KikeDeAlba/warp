@@ -89,7 +89,11 @@ pub fn forget_args(id: &str) -> Option<Vec<String>> {
     is_valid_note_id(id).then(|| vec!["forget".to_owned(), id.to_owned()])
 }
 
-pub fn note_page(notes: Vec<NoteSummary>, meta: Option<serde_json::Value>, offset: usize) -> NotePage {
+pub fn note_page(
+    notes: Vec<NoteSummary>,
+    meta: Option<serde_json::Value>,
+    offset: usize,
+) -> NotePage {
     let meta: Option<ListMeta> = meta.and_then(|meta| serde_json::from_value(meta).ok());
     match meta {
         Some(meta) => NotePage {

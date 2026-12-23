@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use settings::Setting as _;
 use warp_errors::report_if_error;
+use warpui::r#async::Timer;
 use warpui::elements::{
     Border, Container, CrossAxisAlignment, Element, Expanded, Flex, Hoverable, MouseStateHandle,
     ParentElement, Text, Wrap,
@@ -11,7 +12,6 @@ use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
 use warpui::platform::Cursor;
 use warpui::prelude::ChildView;
-use warpui::r#async::Timer;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::{
@@ -29,10 +29,9 @@ use crate::agent_workspace::brains::picker::{
 use crate::agent_workspace::brains::{
     BrainChange, BrainsModel, BrainsModelEvent, apply_brain_change, error_message,
 };
-use crate::agent_workspace::gaze::brain as gaze_brain;
 use crate::agent_workspace::gaze::status::{self as gaze_status, is_status_unsupported};
 use crate::agent_workspace::gaze::types::{Brain, GazeStatus, PendingNote};
-use crate::agent_workspace::gaze::{GazeAvailability, GazeClient};
+use crate::agent_workspace::gaze::{GazeAvailability, GazeClient, brain as gaze_brain};
 use crate::agent_workspace::ids::BrainName;
 use crate::agent_workspace::session::AgentWorkspaceModel;
 use crate::agent_workspace::settings::{AgentWorkspaceSettings, parse_brain_list};
@@ -355,7 +354,8 @@ impl BrainsPageView {
         self.form = None;
         self.follow_brain = None;
         self.detail_open = true;
-        self.detail.update(ctx, |detail, ctx| detail.open(brain, ctx));
+        self.detail
+            .update(ctx, |detail, ctx| detail.open(brain, ctx));
         self.update_brains(ctx, |model, ctx| model.refresh_pending(ctx));
         ctx.notify();
     }
@@ -397,7 +397,9 @@ impl BrainsPageView {
             return;
         }
         match self.follow_brain.take().filter(|brain| exists(brain)) {
-            Some(brain) => self.detail.update(ctx, |detail, ctx| detail.open(brain, ctx)),
+            Some(brain) => self
+                .detail
+                .update(ctx, |detail, ctx| detail.open(brain, ctx)),
             None => self.detail_open = false,
         }
     }
@@ -704,10 +706,7 @@ fn row_container(appearance: &Appearance, child: Box<dyn Element>) -> Box<dyn El
 }
 
 pub fn filter_brains<'a>(brains: &'a [Brain], query: &str) -> Vec<&'a Brain> {
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect();
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     brains
         .iter()
         .filter(|brain| {
@@ -1080,15 +1079,24 @@ pub fn merge_summary(plan: &MergePlan, target: &BrainName) -> String {
     )
 }
 
-pub fn merge_report(results: &[(BrainName, Result<u64, String>)], target: &BrainName) -> (String, bool) {
-    let merged = results.iter().filter(|(_, outcome)| outcome.is_ok()).count();
+pub fn merge_report(
+    results: &[(BrainName, Result<u64, String>)],
+    target: &BrainName,
+) -> (String, bool) {
+    let merged = results
+        .iter()
+        .filter(|(_, outcome)| outcome.is_ok())
+        .count();
     let failed: Vec<&str> = results
         .iter()
         .filter(|(_, outcome)| outcome.is_err())
         .map(|(brain, _)| brain.as_str())
         .collect();
     if failed.is_empty() {
-        (format!("Merged {merged} of {} brains into {target}", results.len()), true)
+        (
+            format!("Merged {merged} of {} brains into {target}", results.len()),
+            true,
+        )
     } else {
         (
             format!(
@@ -1228,10 +1236,7 @@ impl BrainListWidget {
                         None::<BrainsPageAction>,
                     ));
                 } else if mode.confirming {
-                    column.add_child(body_text(
-                        appearance,
-                        "This cannot be undone. Merge now?",
-                    ));
+                    column.add_child(body_text(appearance, "This cannot be undone. Merge now?"));
                     buttons.add_child(render_button(
                         appearance,
                         "Merge now",
@@ -1259,7 +1264,11 @@ impl BrainListWidget {
         }
         buttons.add_child(render_button(
             appearance,
-            if mode.results.is_empty() { "Cancel" } else { "Done" },
+            if mode.results.is_empty() {
+                "Cancel"
+            } else {
+                "Done"
+            },
             ButtonVariant::Secondary,
             view.merge_cancel_button.clone(),
             Some(BrainsPageAction::CancelMerge),
@@ -1480,7 +1489,8 @@ impl SettingsWidget for GazeDaemonWidget {
                     "Refresh status",
                     ButtonVariant::Secondary,
                     view.status_refresh_button.clone(),
-                    (view.status != StatusState::Loading).then_some(BrainsPageAction::RefreshStatus),
+                    (view.status != StatusState::Loading)
+                        .then_some(BrainsPageAction::RefreshStatus),
                 ))
                 .with_child(render_button(
                     appearance,
