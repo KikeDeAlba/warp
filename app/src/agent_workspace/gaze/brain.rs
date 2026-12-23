@@ -89,6 +89,32 @@ pub fn brain_merge(
     client.run(merge_args(from, into), ctx)
 }
 
+pub type MergeOutcome = (BrainName, Result<BrainMerge, GazeError>);
+
+pub async fn run_merges_in_order(
+    merges: Vec<(BrainName, BoxFuture<'static, Result<BrainMerge, GazeError>>)>,
+) -> Vec<MergeOutcome> {
+    let mut outcomes = Vec::with_capacity(merges.len());
+    for (from, merge) in merges {
+        outcomes.push((from, merge.await));
+    }
+    outcomes
+}
+
+pub fn brain_merge_many(
+    client: &GazeClient,
+    sources: &[BrainName],
+    into: &BrainName,
+    ctx: &mut AppContext,
+) -> BoxFuture<'static, Vec<MergeOutcome>> {
+    let merges = sources
+        .iter()
+        .filter(|from| *from != into)
+        .map(|from| (from.clone(), brain_merge(client, from, into, ctx)))
+        .collect();
+    Box::pin(run_merges_in_order(merges))
+}
+
 #[cfg(test)]
 #[path = "brain_tests.rs"]
 mod tests;

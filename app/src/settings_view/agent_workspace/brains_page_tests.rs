@@ -80,6 +80,65 @@ fn filter_matches_name_and_title_words_without_case() {
     assert!(names("umbrella").is_empty());
 }
 
+fn counted(name: &str, notes: u64, rules: u64) -> Brain {
+    Brain {
+        name: name.to_owned(),
+        ..brain(notes, rules, 0)
+    }
+}
+
+fn name(value: &str) -> BrainName {
+    BrainName::new(value).unwrap()
+}
+
+#[test]
+fn merge_plan_skips_the_target_and_sums_sources() {
+    let brains = vec![
+        counted("acme", 10, 2),
+        counted("globex", 4, 1),
+        counted("initech", 1, 0),
+    ];
+    let plan = merge_plan(
+        &brains,
+        &[name("globex"), name("acme"), name("initech"), name("globex")],
+        &name("acme"),
+    );
+    assert_eq!(plan.sources, vec![name("globex"), name("initech")]);
+    assert_eq!((plan.notes, plan.rules), (5, 1));
+    assert_eq!(
+        merge_summary(&plan, &name("acme")),
+        "5 notes · 1 rule will move to acme; globex, initech will be deleted."
+    );
+}
+
+#[test]
+fn merge_plan_into_an_unselected_brain_moves_every_selected_one() {
+    let brains = vec![counted("acme", 10, 2), counted("globex", 4, 1)];
+    let plan = merge_plan(&brains, &[name("acme"), name("globex")], &name("contoso"));
+    assert_eq!(plan.sources, vec![name("acme"), name("globex")]);
+    assert_eq!((plan.notes, plan.rules), (14, 3));
+}
+
+#[test]
+fn merge_report_lists_failures() {
+    let all_ok = vec![(name("globex"), Ok(4)), (name("initech"), Ok(1))];
+    assert_eq!(
+        merge_report(&all_ok, &name("acme")),
+        ("Merged 2 of 2 brains into acme".to_owned(), true)
+    );
+    let partial = vec![
+        (name("globex"), Ok(4)),
+        (name("initech"), Err("is shared".to_owned())),
+    ];
+    assert_eq!(
+        merge_report(&partial, &name("acme")),
+        (
+            "Merged 1 of 2 brains into acme; failed: initech".to_owned(),
+            false
+        )
+    );
+}
+
 #[test]
 fn count_label_reads_n_of_m() {
     assert_eq!(count_label(3, 40), "3 of 40");

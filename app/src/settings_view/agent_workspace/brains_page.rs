@@ -23,7 +23,10 @@ use super::brain_detail_view::{BrainDetailEvent, BrainDetailView};
 use super::brain_merge_modal::{BrainPickerEvent, BrainPickerModal, BrainPickerPurpose};
 use super::brain_name_modal::{BrainNameModal, BrainNameModalEvent, BrainNameMode};
 use crate::agent_workspace;
-use crate::agent_workspace::brains::{BrainsModel, BrainsModelEvent, error_message};
+use crate::agent_workspace::brains::{
+    BrainChange, BrainsModel, BrainsModelEvent, apply_brain_change, error_message,
+};
+use crate::agent_workspace::gaze::brain as gaze_brain;
 use crate::agent_workspace::gaze::status::{self as gaze_status, is_status_unsupported};
 use crate::agent_workspace::gaze::types::{Brain, GazeStatus, PendingNote};
 use crate::agent_workspace::gaze::{GazeAvailability, GazeClient};
@@ -49,6 +52,12 @@ pub enum BrainsPageAction {
     Refresh,
     OpenCreate,
     OpenBrain(BrainName),
+    StartMerge,
+    CancelMerge,
+    ToggleMergeSource(BrainName),
+    SetMergeTarget(BrainName),
+    ReviewMerge,
+    ConfirmMerge,
     RefreshStatus,
     RestartDaemon,
     ToggleDefault(BrainName),
@@ -76,7 +85,17 @@ enum StatusState {
 #[derive(Default)]
 struct BrainRowState {
     open: MouseStateHandle,
+    merge_checkbox: MouseStateHandle,
     default_checkbox: MouseStateHandle,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct MergeMode {
+    selected: Vec<BrainName>,
+    target: Option<BrainName>,
+    confirming: bool,
+    running: bool,
+    results: Vec<(BrainName, Result<u64, String>)>,
 }
 
 #[derive(Default)]
@@ -93,6 +112,13 @@ pub struct BrainsPageView {
     detail_open: bool,
     follow_brain: Option<BrainName>,
     search_editor: ViewHandle<EditorView>,
+    merge: Option<MergeMode>,
+    merge_target_search: ViewHandle<EditorView>,
+    merge_target_rows: Vec<MouseStateHandle>,
+    merge_start_button: MouseStateHandle,
+    merge_review_button: MouseStateHandle,
+    merge_confirm_button: MouseStateHandle,
+    merge_cancel_button: MouseStateHandle,
     status: StatusState,
     restarting: bool,
     status_refresh_button: MouseStateHandle,
@@ -151,6 +177,27 @@ impl BrainsPageView {
             _ => {}
         });
 
+        let merge_target_search = ctx.add_typed_action_view(|ctx| {
+            let appearance = Appearance::as_ref(ctx);
+            let options = SingleLineEditorOptions {
+                text: TextOptions {
+                    font_size_override: Some(appearance.ui_font_size()),
+                    font_family_override: Some(appearance.ui_font_family()),
+                    text_colors_override: Some(editor_text_colors(appearance)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut editor = EditorView::single_line(options, ctx);
+            editor.set_placeholder_text("Search the brain to merge into", ctx);
+            editor
+        });
+        ctx.subscribe_to_view(&merge_target_search, |_, _, event, ctx| {
+            if let EditorEvent::Edited(_) = event {
+                ctx.notify();
+            }
+        });
+
         let gaze_path_editor = ctx.add_typed_action_view(|ctx| {
             let appearance = Appearance::as_ref(ctx);
             let options = SingleLineEditorOptions {
@@ -198,6 +245,13 @@ impl BrainsPageView {
             detail_open: false,
             follow_brain: None,
             search_editor,
+            merge: None,
+            merge_target_search,
+            merge_target_rows: Vec::new(),
+            merge_start_button: MouseStateHandle::default(),
+            merge_review_button: MouseStateHandle::default(),
+            merge_confirm_button: MouseStateHandle::default(),
+            merge_cancel_button: MouseStateHandle::default(),
             status: StatusState::Unknown,
             restarting: false,
             status_refresh_button: MouseStateHandle::default(),
@@ -320,6 +374,92 @@ impl BrainsPageView {
         }
     }
 
+    fn start_merge(&mut self, ctx: &mut ViewContext<Self>) {
+        self.form = None;
+        self.merge = Some(MergeMode::default());
+        self.merge_target_search
+            .update(ctx, |editor, ctx| editor.clear_buffer(ctx));
+    }
+
+    fn toggle_merge_source(&mut self, brain: &BrainName) {
+        let Some(mode) = self.merge.as_mut().filter(|mode| !mode.running) else {
+            return;
+        };
+        mode.confirming = false;
+        match mode.selected.iter().position(|selected| selected == brain) {
+            Some(index) => {
+                mode.selected.remove(index);
+            }
+            None => mode.selected.push(brain.clone()),
+        }
+    }
+
+    fn confirm_merge(&mut self, ctx: &mut ViewContext<Self>) {
+        let (Some(mode), Some(client)) = (
+            self.merge.as_mut(),
+            ctx.has_singleton_model::<GazeClient>()
+                .then(|| GazeClient::as_ref(ctx).clone()),
+        ) else {
+            return;
+        };
+        let Some(target) = mode.target.clone() else {
+            return;
+        };
+        if mode.running {
+            return;
+        }
+        let brains = if ctx.has_singleton_model::<BrainsModel>() {
+            BrainsModel::as_ref(ctx).brains().to_vec()
+        } else {
+            Vec::new()
+        };
+        let plan = merge_plan(&brains, &mode.selected, &target);
+        if plan.sources.is_empty() {
+            return;
+        }
+        mode.running = true;
+        mode.confirming = false;
+        mode.results.clear();
+        let future = gaze_brain::brain_merge_many(&client, &plan.sources, &target, ctx);
+        ctx.spawn(future, move |me, outcomes, ctx| {
+            let mut results = Vec::with_capacity(outcomes.len());
+            for (from, outcome) in outcomes {
+                match outcome {
+                    Ok(merge) => {
+                        apply_brain_change(
+                            &BrainChange::Merged {
+                                from: from.clone(),
+                                into: target.clone(),
+                            },
+                            ctx,
+                        );
+                        results.push((from, Ok(merge.moved_notes)));
+                    }
+                    Err(err) => results.push((from, Err(error_message(&err)))),
+                }
+            }
+            let (message, all_ok) = merge_report(&results, &target);
+            let flavor = if all_ok {
+                ToastFlavor::Success
+            } else {
+                ToastFlavor::Error
+            };
+            me.show_toast(message, flavor, ctx);
+            if let Some(mode) = me.merge.as_mut() {
+                mode.running = false;
+                mode.selected.retain(|brain| {
+                    !results
+                        .iter()
+                        .any(|(from, outcome)| from == brain && outcome.is_ok())
+                });
+                mode.results = results;
+            }
+            me.update_brains(ctx, |model, ctx| model.refresh_all(ctx));
+            ctx.notify();
+        });
+        ctx.notify();
+    }
+
     fn load_status(&mut self, ctx: &mut ViewContext<Self>) {
         if !ctx.has_singleton_model::<GazeClient>() || self.status == StatusState::Loading {
             return;
@@ -428,6 +568,10 @@ impl BrainsPageView {
         let model = BrainsModel::as_ref(ctx);
         let brain_names: Vec<String> = model.brains().iter().map(|b| b.name.clone()).collect();
         self.brain_rows.retain(|name, _| brain_names.contains(name));
+        if self.merge_target_rows.len() < brain_names.len() {
+            self.merge_target_rows
+                .resize_with(brain_names.len(), MouseStateHandle::default);
+        }
         for name in brain_names {
             self.brain_rows.entry(name).or_default();
         }
@@ -666,6 +810,32 @@ impl BrainListWidget {
         }
         row.add_child(secondary_text(appearance, brain_summary(brain, tabs)));
         let theme = appearance.theme();
+        if let Some(mode) = &view.merge {
+            let checked = mode.selected.contains(&name);
+            let checkbox = appearance
+                .ui_builder()
+                .checkbox(state.merge_checkbox.clone(), Some(12.))
+                .check(checked)
+                .build()
+                .on_click(move |ctx, _, _| {
+                    ctx.dispatch_typed_action(BrainsPageAction::ToggleMergeSource(name.clone()))
+                })
+                .finish();
+            return Some(
+                Container::new(
+                    Flex::row()
+                        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                        .with_spacing(8.)
+                        .with_child(checkbox)
+                        .with_child(row.finish())
+                        .finish(),
+                )
+                .with_horizontal_padding(8.)
+                .with_vertical_padding(COMPACT_ROW_PADDING)
+                .with_border(Border::bottom(1.).with_border_fill(theme.outline()))
+                .finish(),
+            );
+        }
         let row = row.finish();
         Some(
             Hoverable::new(state.open.clone(), move |hover| {
@@ -760,6 +930,14 @@ impl SettingsWidget for BrainListWidget {
             ))
             .with_child(render_button(
                 appearance,
+                "Merge brains…",
+                ButtonVariant::Secondary,
+                view.merge_start_button.clone(),
+                (gaze_available && view.merge.is_none() && model.brains().len() > 1)
+                    .then_some(BrainsPageAction::StartMerge),
+            ))
+            .with_child(render_button(
+                appearance,
                 "Refresh",
                 ButtonVariant::Secondary,
                 view.refresh_button.clone(),
@@ -773,6 +951,10 @@ impl SettingsWidget for BrainListWidget {
                 .with_margin_bottom(8.)
                 .finish(),
         );
+
+        if let Some(mode) = &view.merge {
+            column.add_child(Self::render_merge_panel(view, mode, appearance, app));
+        }
 
         if gaze_available && let Some(error) = model.load_error() {
             column.add_child(
@@ -797,6 +979,211 @@ impl SettingsWidget for BrainListWidget {
             }
         }
         column.finish()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergePlan {
+    pub sources: Vec<BrainName>,
+    pub notes: u64,
+    pub rules: u64,
+}
+
+pub fn merge_plan(brains: &[Brain], selected: &[BrainName], target: &BrainName) -> MergePlan {
+    let mut plan = MergePlan {
+        sources: Vec::new(),
+        notes: 0,
+        rules: 0,
+    };
+    for source in selected {
+        if source == target || plan.sources.contains(source) {
+            continue;
+        }
+        if let Some(brain) = brains.iter().find(|brain| brain.name == source.as_str()) {
+            plan.notes += brain.notes;
+            plan.rules += brain.rules;
+        }
+        plan.sources.push(source.clone());
+    }
+    plan
+}
+
+pub fn merge_summary(plan: &MergePlan, target: &BrainName) -> String {
+    let sources = plan
+        .sources
+        .iter()
+        .map(BrainName::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let notes = if plan.notes == 1 { "note" } else { "notes" };
+    let rules = if plan.rules == 1 { "rule" } else { "rules" };
+    format!(
+        "{} {notes} · {} {rules} will move to {target}; {sources} will be deleted.",
+        plan.notes, plan.rules
+    )
+}
+
+pub fn merge_report(results: &[(BrainName, Result<u64, String>)], target: &BrainName) -> (String, bool) {
+    let merged = results.iter().filter(|(_, outcome)| outcome.is_ok()).count();
+    let failed: Vec<&str> = results
+        .iter()
+        .filter(|(_, outcome)| outcome.is_err())
+        .map(|(brain, _)| brain.as_str())
+        .collect();
+    if failed.is_empty() {
+        (format!("Merged {merged} of {} brains into {target}", results.len()), true)
+    } else {
+        (
+            format!(
+                "Merged {merged} of {} brains into {target}; failed: {}",
+                results.len(),
+                failed.join(", ")
+            ),
+            false,
+        )
+    }
+}
+
+fn merge_target_options(brains: &[Brain], selected: &[BrainName], query: &str) -> Vec<BrainName> {
+    let mut options: Vec<BrainName> = selected.to_vec();
+    for brain in filter_brains(brains, query) {
+        if let Ok(name) = BrainName::new(brain.name.as_str())
+            && !options.contains(&name)
+        {
+            options.push(name);
+        }
+    }
+    options
+}
+
+impl BrainListWidget {
+    fn render_merge_panel(
+        view: &BrainsPageView,
+        mode: &MergeMode,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let brains = BrainsModel::as_ref(app).brains();
+        let mut column = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_spacing(8.)
+            .with_child(strong_text(appearance, "Merge brains"))
+            .with_child(secondary_text(
+                appearance,
+                format!(
+                    "Tick the brains to merge below ({} selected), then pick the brain that keeps their notes.",
+                    mode.selected.len()
+                ),
+            ));
+
+        if !mode.results.is_empty() {
+            for (brain, outcome) in &mode.results {
+                let line = match outcome {
+                    Ok(moved) => format!("✓ {brain}: {moved} notes moved"),
+                    Err(message) => format!("✗ {brain}: {message}"),
+                };
+                column.add_child(body_text(appearance, line));
+            }
+        }
+
+        if mode.running {
+            column.add_child(secondary_text(appearance, "Merging…"));
+            return Self::merge_container(appearance, column.finish());
+        }
+
+        let query = view.merge_target_search.as_ref(app).buffer_text(app);
+        column.add_child(secondary_text(appearance, "Into"));
+        column.add_child(
+            appearance
+                .ui_builder()
+                .text_input(view.merge_target_search.clone())
+                .with_style(UiComponentStyles {
+                    background: Some(appearance.theme().surface_2().into()),
+                    ..Default::default()
+                })
+                .build()
+                .finish(),
+        );
+        let mut targets = Wrap::row().with_spacing(6.).with_run_spacing(6.);
+        for (brain, state) in merge_target_options(brains, &mode.selected, &query)
+            .into_iter()
+            .zip(&view.merge_target_rows)
+        {
+            let variant = if mode.target.as_ref() == Some(&brain) {
+                ButtonVariant::Accent
+            } else {
+                ButtonVariant::Secondary
+            };
+            let label = if mode.selected.contains(&brain) {
+                format!("{brain} (selected)")
+            } else {
+                brain.to_string()
+            };
+            targets.add_child(render_button(
+                appearance,
+                &label,
+                variant,
+                state.clone(),
+                Some(BrainsPageAction::SetMergeTarget(brain)),
+            ));
+        }
+        column.add_child(targets.finish());
+
+        let plan = mode
+            .target
+            .as_ref()
+            .map(|target| (target, merge_plan(brains, &mode.selected, target)));
+        let mut buttons = Flex::row().with_spacing(8.);
+        match &plan {
+            Some((target, plan)) if !plan.sources.is_empty() => {
+                column.add_child(body_text(appearance, merge_summary(plan, target)));
+                if mode.confirming {
+                    column.add_child(body_text(
+                        appearance,
+                        "This cannot be undone. Merge now?",
+                    ));
+                    buttons.add_child(render_button(
+                        appearance,
+                        "Merge now",
+                        ButtonVariant::Error,
+                        view.merge_confirm_button.clone(),
+                        Some(BrainsPageAction::ConfirmMerge),
+                    ));
+                } else {
+                    buttons.add_child(render_button(
+                        appearance,
+                        "Merge…",
+                        ButtonVariant::Accent,
+                        view.merge_review_button.clone(),
+                        Some(BrainsPageAction::ReviewMerge),
+                    ));
+                }
+            }
+            Some(_) | None => buttons.add_child(render_button(
+                appearance,
+                "Merge…",
+                ButtonVariant::Accent,
+                view.merge_review_button.clone(),
+                None,
+            )),
+        }
+        buttons.add_child(render_button(
+            appearance,
+            if mode.results.is_empty() { "Cancel" } else { "Done" },
+            ButtonVariant::Secondary,
+            view.merge_cancel_button.clone(),
+            Some(BrainsPageAction::CancelMerge),
+        ));
+        column.add_child(buttons.finish());
+        Self::merge_container(appearance, column.finish())
+    }
+
+    fn merge_container(appearance: &Appearance, child: Box<dyn Element>) -> Box<dyn Element> {
+        Container::new(child)
+            .with_uniform_padding(12.)
+            .with_margin_bottom(12.)
+            .with_border(Border::all(1.).with_border_fill(appearance.theme().outline()))
+            .finish()
     }
 }
 
@@ -1069,6 +1456,25 @@ impl TypedActionView for BrainsPageView {
                     .update(ctx, |modal, ctx| modal.open(BrainNameMode::Create, ctx));
             }
             BrainsPageAction::OpenBrain(brain) => self.open_detail(brain.clone(), ctx),
+            BrainsPageAction::StartMerge => self.start_merge(ctx),
+            BrainsPageAction::CancelMerge => {
+                if !self.merge.as_ref().is_some_and(|mode| mode.running) {
+                    self.merge = None;
+                }
+            }
+            BrainsPageAction::ToggleMergeSource(brain) => self.toggle_merge_source(brain),
+            BrainsPageAction::SetMergeTarget(brain) => {
+                if let Some(mode) = self.merge.as_mut().filter(|mode| !mode.running) {
+                    mode.target = Some(brain.clone());
+                    mode.confirming = false;
+                }
+            }
+            BrainsPageAction::ReviewMerge => {
+                if let Some(mode) = self.merge.as_mut() {
+                    mode.confirming = true;
+                }
+            }
+            BrainsPageAction::ConfirmMerge => self.confirm_merge(ctx),
             BrainsPageAction::RefreshStatus => self.load_status(ctx),
             BrainsPageAction::RestartDaemon => self.restart_daemon(ctx),
             BrainsPageAction::OpenAssign(id) => {

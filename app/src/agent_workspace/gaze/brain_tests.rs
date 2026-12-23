@@ -40,3 +40,68 @@ fn rename_and_merge_args_keep_argument_order() {
         vec!["brain", "merge", "globex", "acme"]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn merges_run_in_order_and_report_partial_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::PathBuf;
+
+    use futures::FutureExt as _;
+
+    use super::super::runner::{DEFAULT_TIMEOUT, RunRequest, run_json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls");
+    let program = dir.path().join("gaze");
+    std::fs::write(
+        &program,
+        format!(
+            r#"#!/bin/sh
+echo "$3>$4" >> '{}'
+if [ "$3" = "globex" ]; then
+  printf '{{"schemaVersion":1,"ok":false,"command":"brain merge","error":{{"code":"CONFLICT","message":"globex is shared"}}}}'
+  exit 1
+fi
+printf '{{"schemaVersion":1,"ok":true,"command":"brain merge","data":{{"from":"%s","into":"%s","movedNotes":3,"movedRules":1,"brain":{{"name":"%s"}}}}}}' "$3" "$4" "$4"
+"#,
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let job = |from: &str, program: PathBuf| {
+        (
+            brain(from),
+            run_json::<BrainMerge>(RunRequest {
+                program,
+                args: merge_args(&brain(from), &brain("acme")),
+                path_env: None,
+                timeout: DEFAULT_TIMEOUT,
+                stdin: None,
+            })
+            .boxed(),
+        )
+    };
+    let outcomes = warpui::r#async::block_on(run_merges_in_order(vec![
+        job("initech", program.clone()),
+        job("globex", program.clone()),
+        job("contoso", program),
+    ]));
+
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "initech>acme\nglobex>acme\ncontoso>acme\n"
+    );
+    assert_eq!(outcomes[0].1.as_ref().unwrap().moved_notes, 3);
+    assert_eq!(
+        outcomes[1].1,
+        Err(GazeError::Api {
+            code: "CONFLICT".to_owned(),
+            message: "globex is shared".to_owned(),
+        })
+    );
+    assert_eq!(outcomes[2].0, brain("contoso"));
+    assert!(outcomes[2].1.is_ok());
+}
