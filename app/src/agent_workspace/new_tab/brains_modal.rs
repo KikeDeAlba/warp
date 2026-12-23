@@ -1,9 +1,11 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use warp_completer::completer::{
     self as completer, CompleterOptions, CompletionsFallbackStrategy, EngineFileType, MatchStrategy,
 };
 use warp_editor::editor::NavigationKey;
+use warpui::r#async::Timer;
 use warpui::elements::{
     ChildView, Container, CrossAxisAlignment, Element, Flex, Hoverable, MouseStateHandle,
     ParentElement, Text,
@@ -72,6 +74,8 @@ pub fn launch_spec(
         ..spec.clone()
     }
 }
+
+pub const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(150);
 
 pub fn next_suggestion(current: Option<usize>, len: usize, forward: bool) -> Option<usize> {
     if len == 0 {
@@ -240,8 +244,12 @@ impl BrainsLaunchModal {
                 ctx.notify();
             }
             EditorEvent::Navigate(NavigationKey::Tab) => {
-                let index = self.selected_suggestion.unwrap_or(0);
-                self.accept_suggestion(index, ctx);
+                if self.suggestions.is_empty() {
+                    self.focus_after_directory(ctx);
+                } else {
+                    let index = self.selected_suggestion.unwrap_or(0);
+                    self.accept_suggestion(index, ctx);
+                }
             }
             EditorEvent::Enter => match self.selected_suggestion {
                 Some(index) => self.accept_suggestion(index, ctx),
@@ -272,8 +280,31 @@ impl BrainsLaunchModal {
         ctx.notify();
     }
 
+    fn focus_after_directory(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .request
+            .as_ref()
+            .is_some_and(|request| request.offers_brains)
+        {
+            self.picker
+                .update(ctx, |picker, ctx| picker.focus_search(ctx));
+        } else {
+            ctx.focus_self();
+        }
+        ctx.notify();
+    }
+
     fn request_suggestions(&mut self, ctx: &mut ViewContext<Self>) {
         self.clear_suggestions();
+        let generation = self.completion_generation;
+        ctx.spawn(Timer::after(SUGGESTION_DEBOUNCE), move |me, _, ctx| {
+            if me.completion_generation == generation {
+                me.fetch_suggestions(ctx);
+            }
+        });
+    }
+
+    fn fetch_suggestions(&mut self, ctx: &mut ViewContext<Self>) {
         let Some(context) = self
             .request
             .as_ref()
