@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use pathfinder_color::ColorU;
 use warp_core::ui::theme::color::internal_colors;
 use warpui::elements::{
-    Border, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container,
-    CornerRadius, CrossAxisAlignment, DropShadow, Element, Empty, Flex, Hoverable,
-    MouseStateHandle, ParentElement, Radius, ScrollbarWidth, Shrinkable, Text, Wrap,
+    Border, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container, CornerRadius,
+    CrossAxisAlignment, DropShadow, Element, Empty, Flex, Hoverable, MouseStateHandle,
+    ParentElement, Radius, ScrollbarWidth, Shrinkable, Text, Wrap,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::FixedBinding;
@@ -278,7 +278,11 @@ impl BrainsPicker {
                 ctx.notify();
             }
             EditorEvent::Navigate(NavigationKey::Down) => {
-                if self.state.move_focus(FocusMove::Down, self.options.columns).is_some() {
+                if self
+                    .state
+                    .move_focus(FocusMove::Down, self.options.columns)
+                    .is_some()
+                {
                     ctx.focus_self();
                 }
                 ctx.notify();

@@ -282,7 +282,9 @@ impl BrainsModel {
                     apply_brain_change(&BrainChange::Removed(name), ctx);
                     ctx.emit(BrainsModelEvent::OperationSucceeded(message));
                 }
-                Err(GazeError::Api { code, .. }) if code == error_codes::NOT_EMPTY => {
+                Err(GazeError::Api { code, .. })
+                    if is_error_code(&code, error_codes::NOT_EMPTY) =>
+                {
                     ctx.emit(BrainsModelEvent::RemovalNeedsForce(name));
                 }
                 Err(err) => ctx.emit(BrainsModelEvent::OperationFailed(error_message(&err))),
@@ -376,6 +378,10 @@ impl SingletonEntity for BrainsModel {}
 fn client(ctx: &AppContext) -> Option<GazeClient> {
     ctx.has_singleton_model::<GazeClient>()
         .then(|| GazeClient::as_ref(ctx).clone())
+}
+
+pub fn is_error_code(code: &str, expected: &str) -> bool {
+    code.eq_ignore_ascii_case(expected)
 }
 
 /// User-facing text for a failed gaze command. Never includes gaze's stderr.

@@ -4,7 +4,6 @@ use settings::Setting as _;
 use warp_errors::report_if_error;
 use warpui::elements::{
     Border, Container, CrossAxisAlignment, Element, Flex, MouseStateHandle, ParentElement, Text,
-    Wrap,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::ContextPredicate;
@@ -19,7 +18,9 @@ use super::AgentWorkspacePageEvent;
 use super::brain_merge_modal::{BrainPickerEvent, BrainPickerModal, BrainPickerPurpose};
 use super::brain_name_modal::{BrainNameModal, BrainNameModalEvent, BrainNameMode};
 use crate::agent_workspace;
-use crate::agent_workspace::brains::picker::{BrainsPicker, BrainsPickerEvent, BrainsPickerOptions};
+use crate::agent_workspace::brains::picker::{
+    BrainsPicker, BrainsPickerEvent, BrainsPickerOptions,
+};
 use crate::agent_workspace::brains::{BrainsModel, BrainsModelEvent};
 use crate::agent_workspace::gaze::GazeAvailability;
 use crate::agent_workspace::gaze::types::{Brain, PendingNote};
@@ -113,14 +114,17 @@ impl BrainsPageView {
             me.handle_picker_event(event, ctx);
         });
 
-        let default_picker = ctx
-            .add_typed_action_view(|ctx| BrainsPicker::new(BrainsPickerOptions::settings_page(), ctx));
+        let default_picker = ctx.add_typed_action_view(|ctx| {
+            BrainsPicker::new(BrainsPickerOptions::settings_page(), ctx)
+        });
         let defaults = default_brains(ctx);
         default_picker.update(ctx, |picker, ctx| picker.open(&defaults, ctx));
         ctx.subscribe_to_view(&default_picker, |me, _, event, ctx| {
             if let BrainsPickerEvent::Changed(brains) = event {
                 let brains = brains.clone();
-                me.update_brains(ctx, move |model, ctx| model.set_default_brains(&brains, ctx));
+                me.update_brains(ctx, move |model, ctx| {
+                    model.set_default_brains(&brains, ctx)
+                });
             }
         });
 

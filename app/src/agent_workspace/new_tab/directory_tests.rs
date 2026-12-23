@@ -61,7 +61,10 @@ fn display_shortens_home_to_tilde() {
         display_directory(Path::new("/Users/demo/acme"), Some(home)),
         "~/acme"
     );
-    assert_eq!(display_directory(Path::new("/srv/globex"), Some(home)), "/srv/globex");
+    assert_eq!(
+        display_directory(Path::new("/srv/globex"), Some(home)),
+        "/srv/globex"
+    );
 }
 
 #[test]
@@ -84,7 +87,10 @@ fn completion_replaces_the_span_after_the_prefix() {
     let input = "~/pro";
     let line = completion_line(input);
     assert_eq!(line, "cd ~/pro");
-    assert_eq!(apply_completion(input, 3, line.len(), "~/projects/"), "~/projects/");
+    assert_eq!(
+        apply_completion(input, 3, line.len(), "~/projects/"),
+        "~/projects/"
+    );
     assert_eq!(apply_completion("~/a b", 5, 8, "bc/"), "~/bc/");
     assert_eq!(apply_completion("acme", 0, 99, "globex/"), "globex/");
 }

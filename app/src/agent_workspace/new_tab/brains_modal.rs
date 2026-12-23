@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use warp_completer::completer::{
-    self as completer, CompleterOptions, CompletionsFallbackStrategy, EngineFileType,
-    MatchStrategy,
+    self as completer, CompleterOptions, CompletionsFallbackStrategy, EngineFileType, MatchStrategy,
 };
 use warp_editor::editor::NavigationKey;
 use warpui::elements::{
@@ -24,13 +23,15 @@ use super::directory::{
     self, DirectoryError, DirectorySuggestion, completion_line, directory_suggestions,
     display_directory, resolve_directory,
 };
-use crate::agent_workspace::brains::picker::{BrainsPicker, BrainsPickerEvent, BrainsPickerOptions};
+use crate::agent_workspace::brains::picker::{
+    BrainsPicker, BrainsPickerEvent, BrainsPickerOptions,
+};
 use crate::agent_workspace::ids::BrainName;
 use crate::appearance::Appearance;
 use crate::completer::SessionContext;
 use crate::editor::{
-    EditOrigin, EditorView, Event as EditorEvent, PropagateAndNoOpNavigationKeys, SingleLineEditorOptions,
-    TextOptions,
+    EditOrigin, EditorView, Event as EditorEvent, PropagateAndNoOpNavigationKeys,
+    SingleLineEditorOptions, TextOptions,
 };
 
 pub const OPEN_LABEL: &str = "Open";
@@ -64,7 +65,9 @@ pub fn launch_spec(
     cwd: Option<PathBuf>,
 ) -> LaunchSpec {
     LaunchSpec {
-        brains: brains.map(<[BrainName]>::to_vec).or_else(|| spec.brains.clone()),
+        brains: brains
+            .map(<[BrainName]>::to_vec)
+            .or_else(|| spec.brains.clone()),
         cwd: cwd.or_else(|| spec.cwd.clone()),
         ..spec.clone()
     }
@@ -119,8 +122,9 @@ pub struct BrainsLaunchModal {
 
 impl BrainsLaunchModal {
     pub fn new(ctx: &mut ViewContext<Self>) -> Self {
-        let picker = ctx
-            .add_typed_action_view(|ctx| BrainsPicker::new(BrainsPickerOptions::launch_modal(), ctx));
+        let picker = ctx.add_typed_action_view(|ctx| {
+            BrainsPicker::new(BrainsPickerOptions::launch_modal(), ctx)
+        });
         ctx.subscribe_to_view(&picker, |me, _, event, ctx| {
             me.handle_picker_event(event, ctx);
         });
@@ -162,8 +166,9 @@ impl BrainsLaunchModal {
             .as_deref()
             .map(|path| display_directory(path, home.as_deref()))
             .unwrap_or_default();
-        self.directory
-            .update(ctx, |editor, ctx| editor.set_buffer_text(&initial_text, ctx));
+        self.directory.update(ctx, |editor, ctx| {
+            editor.set_buffer_text(&initial_text, ctx)
+        });
         self.picker
             .update(ctx, |picker, ctx| picker.open(&request.defaults, ctx));
         self.request = Some(ActiveRequest {
@@ -176,7 +181,8 @@ impl BrainsLaunchModal {
         self.directory_error = None;
         self.clear_suggestions();
         if request.offers_brains {
-            self.picker.update(ctx, |picker, ctx| picker.focus_search(ctx));
+            self.picker
+                .update(ctx, |picker, ctx| picker.focus_search(ctx));
         } else if request.ask_directory {
             ctx.focus(&self.directory);
         } else {
@@ -257,8 +263,9 @@ impl BrainsLaunchModal {
         let Some(suggestion) = self.suggestions.get(index).cloned() else {
             return;
         };
-        self.directory
-            .update(ctx, |editor, ctx| editor.set_buffer_text(&suggestion.value, ctx));
+        self.directory.update(ctx, |editor, ctx| {
+            editor.set_buffer_text(&suggestion.value, ctx)
+        });
         self.directory_error = None;
         self.request_suggestions(ctx);
         ctx.focus(&self.directory);
@@ -288,8 +295,8 @@ impl BrainsLaunchModal {
                     suggest_file_path_completions_only: true,
                     parse_quotes_as_literals: false,
                 };
-                let results = completer::suggestions(&line, line.len(), None, options, &context)
-                    .await?;
+                let results =
+                    completer::suggestions(&line, line.len(), None, options, &context).await?;
                 let start = results.replacement_span.start();
                 let end = results.replacement_span.end();
                 let candidates: Vec<(String, String, bool)> = results
@@ -317,9 +324,9 @@ impl BrainsLaunchModal {
                     &input,
                     start,
                     end,
-                    candidates
-                        .iter()
-                        .map(|(display, value, is_dir)| (display.as_str(), value.as_str(), *is_dir)),
+                    candidates.iter().map(|(display, value, is_dir)| {
+                        (display.as_str(), value.as_str(), *is_dir)
+                    }),
                 );
                 me.suggestion_rows = me
                     .suggestions
@@ -470,7 +477,8 @@ impl View for BrainsLaunchModal {
         }
         match self.request.as_ref() {
             Some(request) if request.offers_brains => {
-                self.picker.update(ctx, |picker, ctx| picker.focus_search(ctx));
+                self.picker
+                    .update(ctx, |picker, ctx| picker.focus_search(ctx));
             }
             Some(request) if request.ask_directory => ctx.focus(&self.directory),
             _ => {}
@@ -481,10 +489,8 @@ impl View for BrainsLaunchModal {
         let appearance = Appearance::as_ref(app);
         let theme = appearance.theme();
         let font_size = appearance.ui_builder().ui_font_size();
-        let (offers_brains, ask_directory) = self
-            .request
-            .as_ref()
-            .map_or((false, false), |request| {
+        let (offers_brains, ask_directory) =
+            self.request.as_ref().map_or((false, false), |request| {
                 (request.offers_brains, request.ask_directory)
             });
 
