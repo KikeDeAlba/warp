@@ -19,7 +19,9 @@ use warpui::{
 
 use super::{AgentWorkspacePageEvent, PageDescriptionWidget};
 use crate::agent_workspace;
-use crate::agent_workspace::rules::sync::{display_path, preview_managed_block, save_rules_source};
+use crate::agent_workspace::rules::sync::{
+    display_path, preview_managed_block, rules_source_changed_on_disk, save_rules_source,
+};
 use crate::agent_workspace::rules::targets::{render_agent_for, rules_target_label};
 use crate::agent_workspace::rules::{RulesSync, RulesSyncEvent, RulesSyncStatus, TargetOutcome};
 use crate::agent_workspace::settings::{AgentWorkspaceSettings, RulesTarget};
@@ -59,6 +61,7 @@ pub struct RulesPageView {
     page: PageType<Self>,
     editor: ViewHandle<EditorView>,
     saved_text: Option<String>,
+    confirm_overwrite: bool,
     preview_target: RulesTarget,
 }
 
@@ -150,6 +153,7 @@ impl RulesPageView {
             page: PageType::new_uncategorized(widgets, Some(PageTitle::new("Rules"))),
             editor,
             saved_text: None,
+            confirm_overwrite: false,
             preview_target: RulesTarget::Claude,
         };
         view.load_source(ctx);
@@ -168,6 +172,7 @@ impl RulesPageView {
         let text = RulesSync::source_path().and_then(|path| std::fs::read_to_string(path).ok());
         let buffer = text.clone().unwrap_or_default();
         self.saved_text = text;
+        self.confirm_overwrite = false;
         if self.editor_text(ctx) != buffer {
             self.editor
                 .update(ctx, |editor, ctx| editor.set_buffer_text(&buffer, ctx));
@@ -180,6 +185,20 @@ impl RulesPageView {
             return;
         };
         let text = self.editor_text(ctx);
+        if !self.confirm_overwrite
+            && rules_source_changed_on_disk(&path, self.saved_text.as_deref())
+        {
+            self.confirm_overwrite = true;
+            ctx.emit(AgentWorkspacePageEvent::ShowToast {
+                message:
+                    "RULES.md changed on disk since it was loaded. Save again to overwrite it."
+                        .to_owned(),
+                flavor: ToastFlavor::Error,
+            });
+            ctx.notify();
+            return;
+        }
+        self.confirm_overwrite = false;
         match save_rules_source(&path, &text) {
             Ok(()) => {
                 self.saved_text = Some(text);

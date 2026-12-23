@@ -152,7 +152,35 @@ pub fn preview_managed_block(
         .map_err(|err| err.to_string())
 }
 
+pub fn rules_source_target(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link {
+        return path.to_path_buf();
+    }
+    if let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    match fs::read_link(path) {
+        Ok(link) if link.is_absolute() => link,
+        Ok(link) => path
+            .parent()
+            .map(|parent| parent.join(&link))
+            .unwrap_or(link),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+pub fn rules_source_changed_on_disk(path: &Path, saved: Option<&str>) -> bool {
+    match fs::read_to_string(path) {
+        Ok(text) => saved != Some(text.as_str()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => saved.is_some(),
+        Err(_) => true,
+    }
+}
+
 pub fn save_rules_source(path: &Path, source: &str) -> io::Result<()> {
+    let target = rules_source_target(path);
+    let path = target.as_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

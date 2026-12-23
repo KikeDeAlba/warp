@@ -564,3 +564,39 @@ fn save_rules_source_creates_and_keeps_mode() {
     }
     assert_eq!(fs::read_to_string(&path).unwrap(), "second");
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_a_symlinked_rules_source_writes_through_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("dotfiles").join("RULES.md");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "old").unwrap();
+    let link = dir.path().join("RULES.md");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    save_rules_source(&link, "new rules for Acme").unwrap();
+
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&real).unwrap(),
+        "new rules for Acme"
+    );
+}
+
+#[test]
+fn disk_changes_since_load_are_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("RULES.md");
+    assert!(!rules_source_changed_on_disk(&path, None));
+    std::fs::write(&path, "v1").unwrap();
+    assert!(rules_source_changed_on_disk(&path, None));
+    assert!(!rules_source_changed_on_disk(&path, Some("v1")));
+    std::fs::write(&path, "v2").unwrap();
+    assert!(rules_source_changed_on_disk(&path, Some("v1")));
+}
