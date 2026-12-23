@@ -46,6 +46,14 @@ pub fn merge_args(from: &BrainName, into: &BrainName) -> Vec<String> {
     ]
 }
 
+pub fn merge_args_sharing(from: &BrainName, into: &BrainName, share: bool) -> Vec<String> {
+    let mut args = merge_args(from, into);
+    if share {
+        args.push("--share".to_owned());
+    }
+    args
+}
+
 pub fn brain_ls(
     client: &GazeClient,
     ctx: &mut AppContext,
@@ -105,12 +113,16 @@ pub fn brain_merge_many(
     client: &GazeClient,
     sources: &[BrainName],
     into: &BrainName,
+    share: bool,
     ctx: &mut AppContext,
 ) -> BoxFuture<'static, Vec<MergeOutcome>> {
     let merges = sources
         .iter()
         .filter(|from| *from != into)
-        .map(|from| (from.clone(), brain_merge(client, from, into, ctx)))
+        .map(|from| {
+            let merge = client.run(merge_args_sharing(from, into, share), ctx);
+            (from.clone(), merge)
+        })
         .collect();
     Box::pin(run_merges_in_order(merges))
 }

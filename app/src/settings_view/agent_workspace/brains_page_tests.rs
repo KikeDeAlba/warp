@@ -140,6 +140,20 @@ fn merge_report_lists_failures() {
 }
 
 #[test]
+fn shared_target_requires_the_share_box() {
+    let mut status = GazeStatus::default();
+    status.p2p.projects = vec!["acme".to_owned()];
+    let loaded = StatusState::Loaded(status);
+    assert!(is_shared_brain(&loaded, &name("acme")));
+    assert!(!is_shared_brain(&loaded, &name("globex")));
+    assert!(!is_shared_brain(&StatusState::Unsupported, &name("acme")));
+
+    assert!(!merge_allowed(true, false));
+    assert!(merge_allowed(true, true));
+    assert!(merge_allowed(false, false));
+}
+
+#[test]
 fn count_label_reads_n_of_m() {
     assert_eq!(count_label(3, 40), "3 of 40");
 }

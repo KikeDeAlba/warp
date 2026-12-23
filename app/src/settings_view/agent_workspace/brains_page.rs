@@ -55,6 +55,7 @@ pub enum BrainsPageAction {
     StartMerge,
     CancelMerge,
     ToggleMergeSource(BrainName),
+    ToggleMergeShare,
     SetMergeTarget(BrainName),
     ReviewMerge,
     ConfirmMerge,
@@ -94,6 +95,7 @@ struct MergeMode {
     selected: Vec<BrainName>,
     target: Option<BrainName>,
     confirming: bool,
+    share: bool,
     running: bool,
     results: Vec<(BrainName, Result<u64, String>)>,
 }
@@ -119,6 +121,7 @@ pub struct BrainsPageView {
     merge_review_button: MouseStateHandle,
     merge_confirm_button: MouseStateHandle,
     merge_cancel_button: MouseStateHandle,
+    merge_share_checkbox: MouseStateHandle,
     status: StatusState,
     restarting: bool,
     status_refresh_button: MouseStateHandle,
@@ -252,6 +255,7 @@ impl BrainsPageView {
             merge_review_button: MouseStateHandle::default(),
             merge_confirm_button: MouseStateHandle::default(),
             merge_cancel_button: MouseStateHandle::default(),
+            merge_share_checkbox: MouseStateHandle::default(),
             status: StatusState::Unknown,
             restarting: false,
             status_refresh_button: MouseStateHandle::default(),
@@ -379,6 +383,9 @@ impl BrainsPageView {
         self.merge = Some(MergeMode::default());
         self.merge_target_search
             .update(ctx, |editor, ctx| editor.clear_buffer(ctx));
+        if !matches!(self.status, StatusState::Loaded(_)) {
+            self.load_status(ctx);
+        }
     }
 
     fn toggle_merge_source(&mut self, brain: &BrainName) {
@@ -414,13 +421,15 @@ impl BrainsPageView {
             Vec::new()
         };
         let plan = merge_plan(&brains, &mode.selected, &target);
-        if plan.sources.is_empty() {
+        let shared = is_shared_brain(&self.status, &target);
+        if plan.sources.is_empty() || !merge_allowed(shared, mode.share) {
             return;
         }
+        let share = shared && mode.share;
         mode.running = true;
         mode.confirming = false;
         mode.results.clear();
-        let future = gaze_brain::brain_merge_many(&client, &plan.sources, &target, ctx);
+        let future = gaze_brain::brain_merge_many(&client, &plan.sources, &target, share, ctx);
         ctx.spawn(future, move |me, outcomes, ctx| {
             let mut results = Vec::with_capacity(outcomes.len());
             for (from, outcome) in outcomes {
@@ -1008,6 +1017,24 @@ pub fn merge_plan(brains: &[Brain], selected: &[BrainName], target: &BrainName) 
     plan
 }
 
+fn is_shared_brain(status: &StatusState, brain: &BrainName) -> bool {
+    match status {
+        StatusState::Loaded(status) => status
+            .p2p
+            .projects
+            .iter()
+            .any(|project| project == brain.as_str()),
+        StatusState::Unknown
+        | StatusState::Loading
+        | StatusState::Unsupported
+        | StatusState::Failed(_) => false,
+    }
+}
+
+pub fn merge_allowed(target_shared: bool, share: bool) -> bool {
+    !target_shared || share
+}
+
 pub fn merge_summary(plan: &MergePlan, target: &BrainName) -> String {
     let sources = plan
         .sources
@@ -1137,7 +1164,40 @@ impl BrainListWidget {
         match &plan {
             Some((target, plan)) if !plan.sources.is_empty() => {
                 column.add_child(body_text(appearance, merge_summary(plan, target)));
-                if mode.confirming {
+                let shared = is_shared_brain(&view.status, target);
+                if shared {
+                    column.add_child(
+                        appearance
+                            .ui_builder()
+                            .checkbox(view.merge_share_checkbox.clone(), Some(12.))
+                            .with_label(
+                                appearance
+                                    .ui_builder()
+                                    .span("Share merged notes with peers".to_owned()),
+                            )
+                            .check(mode.share)
+                            .build()
+                            .on_click(|ctx, _, _| {
+                                ctx.dispatch_typed_action(BrainsPageAction::ToggleMergeShare)
+                            })
+                            .finish(),
+                    );
+                }
+                if !merge_allowed(shared, mode.share) {
+                    column.add_child(secondary_text(
+                        appearance,
+                        format!(
+                            "{target} is shared with P2P peers, so the merged notes would reach them. Tick \"Share merged notes with peers\" to merge into it, or pick another brain."
+                        ),
+                    ));
+                    buttons.add_child(render_button(
+                        appearance,
+                        "Merge…",
+                        ButtonVariant::Accent,
+                        view.merge_review_button.clone(),
+                        None,
+                    ));
+                } else if mode.confirming {
                     column.add_child(body_text(
                         appearance,
                         "This cannot be undone. Merge now?",
@@ -1463,10 +1523,16 @@ impl TypedActionView for BrainsPageView {
                 }
             }
             BrainsPageAction::ToggleMergeSource(brain) => self.toggle_merge_source(brain),
+            BrainsPageAction::ToggleMergeShare => {
+                if let Some(mode) = self.merge.as_mut().filter(|mode| !mode.running) {
+                    mode.share = !mode.share;
+                }
+            }
             BrainsPageAction::SetMergeTarget(brain) => {
                 if let Some(mode) = self.merge.as_mut().filter(|mode| !mode.running) {
                     mode.target = Some(brain.clone());
                     mode.confirming = false;
+                    mode.share = false;
                 }
             }
             BrainsPageAction::ReviewMerge => {
