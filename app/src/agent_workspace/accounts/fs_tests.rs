@@ -378,3 +378,44 @@ fn copy_verify_remove_keeps_the_source_when_the_target_exists() {
     assert!(copy_verify_remove(&source, &target).is_err());
     assert!(source.join(".credentials.json").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn global_links_into_finds_symlinks_to_the_account() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, paths) = workspace();
+    let home = dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let acme = create_account(&paths, &account("acme")).unwrap();
+    let globex = create_account(&paths, &account("globex")).unwrap();
+    symlink(acme.join("claude"), home.join(".claude")).unwrap();
+    symlink(globex.join("codex"), home.join(".codex")).unwrap();
+
+    assert_eq!(global_links_into(&acme, &home), vec![".claude"]);
+    assert_eq!(global_links_into(&globex, &home), vec![".codex"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_links_into_follows_relative_and_dangling_links() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, paths) = workspace();
+    let home = dir.path().to_path_buf();
+    let acme = create_account(&paths, &account("acme")).unwrap();
+    symlink(".warp-oss/accounts/acme/claude", home.join(".claude")).unwrap();
+    symlink(acme.join("codex-missing"), home.join(".codex")).unwrap();
+
+    assert_eq!(global_links_into(&acme, &home), vec![".claude", ".codex"]);
+}
+
+#[test]
+fn global_links_into_ignores_real_dirs_and_missing_entries() {
+    let (dir, paths) = workspace();
+    let home = dir.path().join("home");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let acme = create_account(&paths, &account("acme")).unwrap();
+
+    assert!(global_links_into(&acme, &home).is_empty());
+}

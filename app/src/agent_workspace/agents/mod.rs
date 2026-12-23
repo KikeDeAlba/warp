@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use settings::Setting as _;
 use warp_errors::report_if_error;
@@ -43,6 +44,10 @@ pub enum CustomAgentError {
     InvalidEnvKey(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("invalid extra arguments: {0}")]
+pub struct InvalidExtraArgs(pub String);
+
 #[derive(Default)]
 pub struct AgentRegistry {
     detection: HashMap<BuiltinAgent, DetectionState>,
@@ -67,6 +72,17 @@ impl AgentRegistry {
             settings.hidden_builtin_agents.value(),
             settings.custom_agents.value(),
         )
+    }
+
+    pub fn launcher_for(&self, agent: &AgentId, ctx: &AppContext) -> Option<Launcher> {
+        build_launchers(
+            &self.detection,
+            &self.custom_detection,
+            &[],
+            &custom_agents(ctx),
+        )
+        .into_iter()
+        .find(|launcher| &launcher.id == agent)
     }
 
     pub fn detection(&self) -> &HashMap<BuiltinAgent, DetectionState> {
@@ -96,6 +112,7 @@ impl AgentRegistry {
         for agent in BuiltinAgent::all() {
             self.detection.insert(agent, DetectionState::Pending);
         }
+        publish_detected(&self.detection);
         ctx.emit(AgentRegistryEvent::Changed);
         let custom_agents = custom_agents(ctx);
         let future = detect::detect_in_user_shell(custom_agents, ctx);
@@ -115,6 +132,7 @@ impl AgentRegistry {
         self.generation += 1;
         self.detection = result.builtins;
         self.custom_detection = result.custom;
+        publish_detected(&self.detection);
         ctx.emit(AgentRegistryEvent::Changed);
     }
 
@@ -170,6 +188,51 @@ impl AgentRegistry {
         self.store_custom_agents(agents, ctx);
     }
 
+    pub fn set_skip_permissions(
+        &mut self,
+        agent: &AgentId,
+        enabled: bool,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        if !ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+            return;
+        }
+        let mut map = AgentWorkspaceSettings::as_ref(ctx)
+            .skip_permissions
+            .value()
+            .clone();
+        map.insert(agent.to_string(), enabled);
+        AgentWorkspaceSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(settings.skip_permissions.set_value(map, ctx));
+        });
+        ctx.emit(AgentRegistryEvent::Changed);
+    }
+
+    pub fn set_extra_args(
+        &mut self,
+        agent: &AgentId,
+        text: &str,
+        ctx: &mut ModelContext<Self>,
+    ) -> Result<(), InvalidExtraArgs> {
+        let normalized = normalize_extra_args(text)?;
+        if !ctx.has_singleton_model::<AgentWorkspaceSettings>() {
+            return Ok(());
+        }
+        let mut map = AgentWorkspaceSettings::as_ref(ctx)
+            .extra_args
+            .value()
+            .clone();
+        match normalized {
+            Some(args) => map.insert(agent.to_string(), args),
+            None => map.remove(&agent.to_string()),
+        };
+        AgentWorkspaceSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(settings.extra_args.set_value(map, ctx));
+        });
+        ctx.emit(AgentRegistryEvent::Changed);
+        Ok(())
+    }
+
     fn store_custom_agents(&mut self, agents: Vec<CustomAgent>, ctx: &mut ModelContext<Self>) {
         if !ctx.has_singleton_model::<AgentWorkspaceSettings>() {
             return;
@@ -186,6 +249,44 @@ impl Entity for AgentRegistry {
 }
 
 impl SingletonEntity for AgentRegistry {}
+
+static DETECTED_BUILTINS: AtomicU32 = AtomicU32::new(0);
+
+fn detected_bit(agent: BuiltinAgent) -> u32 {
+    1 << (agent as u32)
+}
+
+pub fn detected_mask(detection: &HashMap<BuiltinAgent, DetectionState>) -> u32 {
+    detection
+        .iter()
+        .filter(|(_, state)| matches!(state, DetectionState::Found(_)))
+        .fold(0, |mask, (agent, _)| mask | detected_bit(*agent))
+}
+
+fn publish_detected(detection: &HashMap<BuiltinAgent, DetectionState>) {
+    DETECTED_BUILTINS.store(detected_mask(detection), Ordering::Relaxed);
+}
+
+pub fn is_builtin_detected(agent: BuiltinAgent) -> bool {
+    DETECTED_BUILTINS.load(Ordering::Relaxed) & detected_bit(agent) != 0
+}
+
+pub fn is_any_builtin_detected() -> bool {
+    DETECTED_BUILTINS.load(Ordering::Relaxed) != 0
+}
+
+pub fn skip_permissions_enabled(skip_permissions: &HashMap<String, bool>, agent: &AgentId) -> bool {
+    skip_permissions
+        .get(&agent.to_string())
+        .copied()
+        .unwrap_or(true)
+}
+
+pub fn normalize_extra_args(text: &str) -> Result<Option<String>, InvalidExtraArgs> {
+    let trimmed = text.trim();
+    shell_words::split(trimmed).map_err(|err| InvalidExtraArgs(err.to_string()))?;
+    Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+}
 
 pub fn custom_agents(ctx: &AppContext) -> Vec<CustomAgent> {
     if !ctx.has_singleton_model::<AgentWorkspaceSettings>() {

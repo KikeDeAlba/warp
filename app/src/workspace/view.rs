@@ -901,6 +901,7 @@ type WorkspaceMenuHandles = (
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum NewSessionSidecarSelection {
     OpenWorktreeRepo { repo_path: String },
+    LaunchAgent(agent_workspace::new_tab::LaunchSpec),
 }
 
 #[derive(Debug, Default)]
@@ -7268,7 +7269,12 @@ impl Workspace {
         }
 
         if agent_workspace::is_enabled() {
-            menu_items.extend(agent_workspace::new_tab::menu_items(ctx));
+            let agent_items = agent_workspace::new_tab::menu_items(ctx);
+            if !agent_items.is_empty() {
+                menu_items.push(MenuItem::Separator);
+                menu_items.extend(agent_items);
+                menu_items.push(MenuItem::Separator);
+            }
         }
 
         // 3. Cloud Agent (if flags enabled)
@@ -10416,6 +10422,9 @@ impl Workspace {
             NewSessionSidecarSelection::OpenWorktreeRepo { repo_path } => {
                 self.open_worktree_in_repo(repo_path, ctx);
             }
+            NewSessionSidecarSelection::LaunchAgent(spec) => {
+                agent_workspace::new_tab::choose_brains_and_launch(self, &spec, ctx);
+            }
         }
     }
 
@@ -11129,6 +11138,74 @@ impl Workspace {
         }
     }
 
+    fn configure_agent_accounts_new_session_sidecar(
+        &mut self,
+        hovered_index: usize,
+        ctx: &mut ViewContext<Self>,
+    ) -> bool {
+        if !agent_workspace::is_enabled() {
+            return false;
+        }
+        let hovered_agent = self.new_session_dropdown_menu.read(ctx, |menu, _| {
+            menu.items()
+                .get(hovered_index)
+                .and_then(MenuItem::item_on_select_action)
+                .and_then(|action| match action {
+                    WorkspaceAction::AgentWorkspace(
+                        agent_workspace::workspace_actions::AgentWorkspaceAction::ChooseBrainsAndLaunch(
+                            spec,
+                        ),
+                    ) => Some(spec.agent.clone()),
+                    _ => None,
+                })
+        });
+        let Some(agent) = hovered_agent else {
+            return false;
+        };
+        let choices = agent_workspace::new_tab::submenu_account_choices(&agent, ctx);
+        if choices.is_empty() {
+            return false;
+        }
+        let items: Vec<MenuItem<NewSessionSidecarSelection>> = choices
+            .into_iter()
+            .map(|choice| {
+                let spec = agent_workspace::new_tab::LaunchSpec::new(
+                    agent.clone(),
+                    Some(choice.account.clone()),
+                );
+                let item = MenuItemFields::new(choice.account.to_string())
+                    .with_on_select_action(NewSessionSidecarSelection::LaunchAgent(spec));
+                if choice.is_default {
+                    item.with_icon(icons::Icon::Check).with_right_side_label(
+                        agent_workspace::new_tab::DEFAULT_ACCOUNT_LABEL,
+                        Properties::default(),
+                    )
+                } else {
+                    item
+                }
+                .into_item()
+            })
+            .collect();
+
+        self.tab_config_action_sidecar_item = None;
+        self.worktree_sidecar_active = false;
+        self.new_session_sidecar_menu.update(ctx, |menu, view_ctx| {
+            menu.clear_pinned_header_builder();
+            menu.clear_pinned_footer_builder();
+            menu.set_content_padding_overrides(None, None);
+            menu.set_items(items, view_ctx);
+            menu.reset_selection(view_ctx);
+        });
+        self.show_new_session_sidecar = true;
+        let sidecar_rect = ctx
+            .element_position_by_id_at_last_frame(self.window_id, NEW_SESSION_SIDECAR_POSITION_ID);
+        self.new_session_dropdown_menu.update(ctx, |menu, _| {
+            menu.set_safe_zone_target(sidecar_rect);
+            menu.set_submenu_being_shown_for_item_index(Some(hovered_index));
+        });
+        true
+    }
+
     fn refresh_worktree_sidecar_if_active(&mut self, ctx: &mut ViewContext<Self>) {
         if !self.worktree_sidecar_active {
             return;
@@ -11181,6 +11258,11 @@ impl Workspace {
             }
             return;
         };
+
+        if self.configure_agent_accounts_new_session_sidecar(hovered_index, ctx) {
+            ctx.notify();
+            return;
+        }
 
         match label.as_str() {
             "New worktree config" => {

@@ -134,6 +134,39 @@ pub fn trash_account(
     Ok(target)
 }
 
+pub const GLOBAL_AGENT_DIRS: [&str; 2] = [".claude", ".codex"];
+
+pub fn global_links_into(account_dir: &Path, home: &Path) -> Vec<&'static str> {
+    GLOBAL_AGENT_DIRS
+        .into_iter()
+        .filter(|name| symlink_points_into(&home.join(name), account_dir))
+        .collect()
+}
+
+fn symlink_points_into(link: &Path, dir: &Path) -> bool {
+    let is_symlink = fs::symlink_metadata(link).is_ok_and(|metadata| metadata.is_symlink());
+    if !is_symlink {
+        return false;
+    }
+    let Ok(raw) = fs::read_link(link) else {
+        return false;
+    };
+    let target = match link.parent() {
+        Some(parent) if raw.is_relative() => parent.join(raw),
+        _ => raw,
+    };
+    let has_parent_dir = target
+        .components()
+        .any(|component| component == std::path::Component::ParentDir);
+    if !has_parent_dir && target.starts_with(dir) {
+        return true;
+    }
+    match (fs::canonicalize(&target), fs::canonicalize(dir)) {
+        (Ok(target), Ok(dir)) => target.starts_with(dir),
+        _ => false,
+    }
+}
+
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }

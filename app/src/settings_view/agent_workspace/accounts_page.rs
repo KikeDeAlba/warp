@@ -16,7 +16,7 @@ use warpui::{
 use super::AgentWorkspacePageEvent;
 use super::account_name_modal::{AccountNameModal, AccountNameModalEvent, AccountNameModalMode};
 use crate::agent_workspace;
-use crate::agent_workspace::accounts::fs::ImportKind;
+use crate::agent_workspace::accounts::fs::{ImportKind, global_links_into};
 use crate::agent_workspace::accounts::{Account, AccountStore, AccountStoreEvent, SetupStatus};
 use crate::agent_workspace::ids::{AccountName, AgentId, BuiltinAgent};
 use crate::agent_workspace::new_tab::LaunchSpec;
@@ -63,6 +63,7 @@ pub struct AccountsPageView {
     default_dropdown: ViewHandle<Dropdown<AccountsPageAction>>,
     row_mouse_states: RefCell<HashMap<AccountName, AccountRowMouseStates>>,
     pending_delete: Option<AccountName>,
+    pending_delete_links: Vec<&'static str>,
     add_button: MouseStateHandle,
     import_button: MouseStateHandle,
 }
@@ -150,6 +151,7 @@ impl AccountsPageView {
             default_dropdown,
             row_mouse_states: RefCell::new(HashMap::new()),
             pending_delete: None,
+            pending_delete_links: Vec::new(),
             add_button: Default::default(),
             import_button: Default::default(),
         };
@@ -314,6 +316,31 @@ pub fn setup_label(status: &SetupStatus) -> String {
     }
 }
 
+fn global_links_to_account(name: &AccountName, ctx: &AppContext) -> Vec<&'static str> {
+    if !ctx.has_singleton_model::<AccountStore>() {
+        return Vec::new();
+    }
+    let (Some(account), Some(home)) = (AccountStore::as_ref(ctx).get(name), dirs::home_dir())
+    else {
+        return Vec::new();
+    };
+    global_links_into(&account.dir, &home)
+}
+
+pub fn delete_link_warning(links: &[&str]) -> Option<String> {
+    let names: Vec<String> = links.iter().map(|link| format!("~/{link}")).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "{one} is a symlink into this account. Moving it to trash leaves {one} broken."
+        )),
+        many => Some(format!(
+            "{} are symlinks into this account. Moving it to trash leaves them broken.",
+            many.join(" and ")
+        )),
+    }
+}
+
 pub fn account_details(account: &Account, tabs: usize) -> String {
     let mark = |present: bool| if present { "yes" } else { "missing" };
     let tabs = match tabs {
@@ -351,6 +378,7 @@ impl TypedActionView for AccountsPageView {
                 self.open_modal(AccountNameModalMode::Rename { from: name.clone() }, ctx)
             }
             AccountsPageAction::RequestDelete(name) => {
+                self.pending_delete_links = global_links_to_account(name, ctx);
                 self.pending_delete = Some(name.clone());
                 ctx.notify();
             }
@@ -508,10 +536,23 @@ impl AccountsListWidget {
         )
         .with_color(theme.sub_text_color(theme.background()).into())
         .finish();
-        let info = Flex::column()
+        let mut info = Flex::column()
             .with_child(Container::new(name).with_margin_bottom(2.).finish())
-            .with_child(details)
-            .finish();
+            .with_child(details);
+        if view.pending_delete.as_ref() == Some(&account.name)
+            && let Some(warning) = delete_link_warning(&view.pending_delete_links)
+        {
+            info.add_child(
+                Container::new(
+                    Text::new(warning, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                        .with_color(theme.ui_warning_color())
+                        .finish(),
+                )
+                .with_margin_top(2.)
+                .finish(),
+            );
+        }
+        let info = info.finish();
 
         let mut buttons = Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Center);
         if view.pending_delete.as_ref() == Some(&account.name) {
