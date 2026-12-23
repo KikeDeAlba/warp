@@ -142,7 +142,8 @@ fn default_that_does_not_fit_the_agent_is_not_used() {
 
     assert_eq!(names(&entry.accounts), vec!["globex", "initech"]);
     assert!(entry.accounts.iter().all(|choice| !choice.is_default));
-    assert_eq!(entry.spec.account, None);
+    assert_eq!(entry.spec.account, Some(account_name("globex")));
+    assert!(!entry.no_account);
 }
 
 #[test]

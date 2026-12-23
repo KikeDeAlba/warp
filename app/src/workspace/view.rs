@@ -8427,6 +8427,7 @@ impl Workspace {
         });
         self.show_tab_right_click_menu = None;
         self.hide_move_to_group_sidecar(ctx);
+        self.hide_brains_sidecar(ctx);
         self.show_tab_group_right_click_menu = Some((group_id, anchor));
         ctx.focus(&self.tab_right_click_menu);
         ctx.notify();
@@ -8441,6 +8442,8 @@ impl Workspace {
     ) {
         if self.show_tab_right_click_menu.is_some() {
             self.show_tab_right_click_menu = None;
+            self.hide_move_to_group_sidecar(ctx);
+            self.hide_brains_sidecar(ctx);
             ctx.notify();
             return;
         }
@@ -10794,6 +10797,7 @@ impl Workspace {
                 if *via_select_item {
                     self.show_tab_right_click_menu = None;
                     self.show_tab_selection_right_click_menu = None;
+                    self.hide_brains_sidecar(ctx);
                 }
                 self.show_move_to_group_sidecar = false;
                 self.tab_right_click_menu.update(ctx, |menu, _| {
@@ -11228,9 +11232,13 @@ impl Workspace {
         // reset_selection (which only clears selected_row/item indices).
         // selected_index can get stuck on a submenu parent when
         // UnhoverSubmenuParent resets the selection.
-        let hovered_index = self
-            .new_session_dropdown_menu
-            .read(ctx, |menu, _| menu.hovered_index());
+        let hovered_index = self.new_session_dropdown_menu.read(ctx, |menu, _| {
+            menu.hovered_index().or_else(|| {
+                (menu.last_selection_source() == Some(MenuSelectionSource::KeyboardOrProgrammatic))
+                    .then(|| menu.selected_index())
+                    .flatten()
+            })
+        });
 
         // If hovered is None the mouse has left the menu (possibly onto the
         // sidecar) or is on a non-hoverable element. Keep current state.

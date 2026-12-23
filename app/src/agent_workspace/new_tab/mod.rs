@@ -99,12 +99,13 @@ pub fn account_choices(
         .collect()
 }
 
-pub fn click_account(choices: &[AccountChoice]) -> Option<AccountName> {
+pub fn click_account(choices: &[AccountChoice], has_default: bool) -> Option<AccountName> {
     match choices {
         [only] => Some(only.account.clone()),
         _ => choices
             .iter()
             .find(|choice| choice.is_default)
+            .or_else(|| choices.first().filter(|_| has_default))
             .map(|choice| choice.account.clone()),
     }
 }
@@ -115,7 +116,7 @@ pub fn chooser_entry(
     default_account: Option<&AccountName>,
 ) -> ChooserEntry {
     let choices = account_choices(launcher, accounts, default_account);
-    let account = click_account(&choices);
+    let account = click_account(&choices, default_account.is_some());
     ChooserEntry {
         label: launcher.display_name.clone(),
         icon: launcher_icon(&launcher.id),
