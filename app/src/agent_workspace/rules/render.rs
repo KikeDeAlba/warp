@@ -12,6 +12,16 @@ static BLANK_RUNS: LazyLock<Regex> =
 static FRONTMATTER_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_-]+):\s*(.*)$").expect("valid frontmatter regex"));
 
+pub fn is_simple_frontmatter_line(line: &str) -> bool {
+    match FRONTMATTER_LINE.captures(line) {
+        Some(captures) => {
+            let value = captures[2].trim();
+            !(value.starts_with('|') || value.starts_with('>') || value.starts_with('#'))
+        }
+        None => false,
+    }
+}
+
 pub const MAX_PARALLEL_SUBAGENTS_PLACEHOLDER: &str = "{{max_parallel_subagents}}";
 
 pub fn substitute_placeholders(text: &str, max_parallel_subagents: u32) -> String {

@@ -6,7 +6,7 @@ use chrono::{DateTime, Local};
 use crate::agent_workspace::fs_util::write_atomic;
 use crate::agent_workspace::ids::is_valid_name;
 use crate::agent_workspace::rules::render::{
-    RenderAgent, has_agent_blocks, parse_frontmatter, render_for_agent,
+    RenderAgent, has_agent_blocks, is_simple_frontmatter_line, parse_frontmatter, render_for_agent,
 };
 
 /// Frontmatter keys a subagent source may use.
@@ -335,6 +335,16 @@ impl SubagentForm {
         if has_agent_blocks(&after_open[..end]) {
             return Err("the frontmatter has per-agent blocks; edit the .md file".to_owned());
         }
+        if let Some((index, _)) = after_open[..end]
+            .split('\n')
+            .enumerate()
+            .find(|(_, line)| !line.trim().is_empty() && !is_simple_frontmatter_line(line))
+        {
+            return Err(format!(
+                "line {} of the frontmatter is not a simple \"key: value\" pair; edit the .md file",
+                index + 2
+            ));
+        }
         let frontmatter = parse_frontmatter(&normalized);
         if let Some(key) = frontmatter
             .attributes
@@ -455,7 +465,12 @@ pub fn save_subagent_form(
         match fs::remove_file(previous) {
             Ok(()) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
+            Err(err) => {
+                if let Err(revert) = fs::remove_file(&path) {
+                    log::warn!("Could not revert the renamed subagent copy: {revert}");
+                }
+                return Err(err);
+            }
         }
     }
     Ok(path)
@@ -481,13 +496,38 @@ pub fn duplicate_name(dir: &Path, name: &str) -> String {
     }
 }
 
+pub fn valid_subagent_name(raw: &str) -> String {
+    let mapped: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed: String = mapped
+        .trim_start_matches(['-', '.', '_'])
+        .chars()
+        .take(64)
+        .collect();
+    if is_valid_name(&trimmed) {
+        trimmed
+    } else {
+        "subagent".to_owned()
+    }
+}
+
 pub fn duplicate_subagent(dir: &Path, path: &Path) -> io::Result<PathBuf> {
     let markdown = fs::read_to_string(path)?;
     let stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("subagent");
-    let name = duplicate_name(dir, stem);
+    let name = duplicate_name(dir, &valid_subagent_name(stem));
     let copy = rename_in_frontmatter(&markdown, &name);
     let target = dir.join(format!("{name}.md"));
     let mut options = fs::OpenOptions::new();

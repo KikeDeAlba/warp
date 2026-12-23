@@ -367,3 +367,61 @@ fn trash_moves_the_file_with_a_timestamp() {
             .join("reviewer-20260102T030405-2.md")
     );
 }
+
+#[test]
+fn form_refuses_frontmatter_it_cannot_round_trip() {
+    for markdown in [
+        "---\nname: acme\ntools:\n  - Read\n  - Bash\n---\nBody\n",
+        "---\nname: acme\ndescription: |\n  Long text\n---\nBody\n",
+        "---\n# reviewer for Acme\nname: acme\n---\nBody\n",
+    ] {
+        let error = SubagentForm::from_markdown(markdown, "acme").unwrap_err();
+        assert!(error.contains("edit the .md file"), "{error}");
+    }
+    assert!(
+        SubagentForm::from_markdown(
+            "---\nname: acme\n\ndescription: Reviews\n---\nBody\n",
+            "acme"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn duplicate_derives_a_valid_name_from_any_file_name() {
+    assert_eq!(valid_subagent_name("Acme Reviewer"), "acme-reviewer");
+    assert_eq!(valid_subagent_name("_globex"), "globex");
+    assert_eq!(valid_subagent_name("!!!"), "subagent");
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Acme Reviewer.md");
+    std::fs::write(&source, "---\nname: Acme Reviewer\n---\nBody\n").unwrap();
+    let copy = duplicate_subagent(dir.path(), &source).unwrap();
+    assert_eq!(copy, dir.path().join("acme-reviewer-copy.md"));
+    let text = std::fs::read_to_string(copy).unwrap();
+    assert!(text.contains("name: acme-reviewer-copy"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn rename_is_reverted_when_the_old_file_cannot_be_removed() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let previous = locked.join("acme.md");
+    std::fs::write(&previous, "---\nname: acme\n---\nBody\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut form =
+        SubagentForm::from_markdown("---\nname: acme\ndescription: Reviews\n---\nBody\n", "acme")
+            .unwrap();
+    form.name = "globex".to_owned();
+    let result = save_subagent_form(dir.path(), Some(&previous), &form);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(result.is_err());
+    assert!(!dir.path().join("globex.md").exists());
+    assert!(previous.exists());
+}
